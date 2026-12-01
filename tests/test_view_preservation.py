@@ -97,6 +97,9 @@ class FakeApp(_view_mixin()):
     def ShouldLinkSpatial(self, subplot):
         return True
 
+    def PanelPositions(self):
+        return [(0, j) for j in range(len(self.panels))]
+
     def _draw_panels(self):
         self.MainParamDict['NumOfCols'] = len(self.panels)
         for j, panel in enumerate(self.panels):

@@ -2,6 +2,7 @@
 import qt_compat as Tk
 from qt_compat import ttk
 import matplotlib
+import theme
 import numpy as np
 import numpy.ma as ma
 import new_cmaps
@@ -13,12 +14,14 @@ from matplotlib.ticker import FuncFormatter
 import streamlines
 import vector_arrows
 import plot_axes
+import data_loading
 
 class DensPanel:
     # A dictionary of all of the parameters for this plot with the default parameters
 
     plot_param_dict = {'twoD': 0,
-                       'dens_type': 0, #0 = n, 1 = n_i, 2 =n_e, 3=rho
+                       'dens_type': 0, #0 = n, 1 = n_i, 2 =n_e, 3=rho, 4=divE, 5=one species
+                       'dens_species': 1, # Tristan v2 species shown when dens_type is 5
                        'show_cbar': True,
                        'set_color_limits': False,
                        'v_min': 0,
@@ -91,6 +94,9 @@ class DensPanel:
         if self.GetPlotParam('dens_type') == 4:
             self.arrs_needed.append('divE')
 
+        if self.GetPlotParam('dens_type') == 5:
+            self.arrs_needed.append('dens_sp%d' % self.GetPlotParam('dens_species'))
+
         if (self.GetPlotParam('show_streamlines') or self.GetPlotParam('show_az_contours')) and self.GetPlotParam('twoD'):
             streamlines.add_streamline_plot_keys(self)
 
@@ -152,6 +158,9 @@ class DensPanel:
             if isinstance(self.divE, (float, int)) and np.isnan(self.divE):
                 self.divE = np.full_like(self.dens, np.nan)
 
+        if self.GetPlotParam('dens_type') == 5:
+            self.dens_sp = self.FigWrap.LoadKey('dens_sp%d' % self.GetPlotParam('dens_species'))[:,:,:]
+
         if 'xaxis_values' in self.parent.DataDict.keys():
             # Generate the x and y axes
             self.xaxis_values = self.parent.DataDict['xaxis_values']
@@ -163,8 +172,20 @@ class DensPanel:
 
     def dens_array(self):
         '''The array the panel is currently showing.'''
-        names = {0: 'dens', 1: 'densi', 2: 'dense', 3: 'rho', 4: 'divE'}
+        names = {0: 'dens', 1: 'densi', 2: 'dense', 3: 'rho', 4: 'divE', 5: 'dens_sp'}
         return getattr(self, names.get(self.GetPlotParam('dens_type'), 'dens'))
+
+    def dens_label(self, dens_type, normalized, two_d, species = None):
+        '''The label for a density type: the 2D annotation, or the 1D y-axis label.'''
+        if species is None:
+            species = self.GetPlotParam('dens_species')
+        symbols = {0: 'n', 1: 'n_i', 2: 'n_e', 3: r'\rho', 4: r'{\rm divE}', 5: 'n_{%d}' % species}
+        symbol = symbols.get(dens_type, 'n')
+        if two_d:
+            return r'$%s/n_0$' % symbol if normalized else r'$%s$' % symbol
+        if dens_type == 0:
+            symbol = r'{\rm density}'
+        return r'$%s\ [n_0]$' % symbol if normalized else r'$%s$' % symbol
 
     def line_data(self):
         '''The (axis values, data) pair for the 1D lineout.'''
@@ -189,10 +210,10 @@ class DensPanel:
             'size' : self.parent.MainParamDict['annotateTextSize']}
 
         # Set the tick color
-        tick_color = 'black'
+        tick_color = theme.fg()
 
         # Create a gridspec to handle spacing better
-        self.gs = gridspec.GridSpecFromSubplotSpec(100,100, subplot_spec = self.parent.gs0[self.FigWrap.pos])#, bottom=0.2,left=0.1,right=0.95, top = 0.95)
+        self.gs = gridspec.GridSpecFromSubplotSpec(100,100, subplot_spec = self.parent.CellSpec(self.FigWrap.pos))#, bottom=0.2,left=0.1,right=0.95, top = 0.95)
 
         # Now that the data is loaded, start making the plots
         if self.GetPlotParam('twoD'):
@@ -205,43 +226,10 @@ class DensPanel:
             sharey = share_y_ax)
 
             # First choose the 'zval' to plot, we can only do one because it is 2-d.
-            if self.FigWrap.GetPlotParam('dens_type') == 0:
-                if self.FigWrap.GetPlotParam('normalize_density'):
-                    self.zval = self.dens*self.ppc0**(-1.0)
-                    self.two_d_label = r'$n/n_0$'
-                else:
-                    self.zval = self.dens
-                    self.two_d_label = r'$n$'
-
-            if self.FigWrap.GetPlotParam('dens_type') == 1:
-                if self.FigWrap.GetPlotParam('normalize_density'):
-                    self.zval = self.densi*self.ppc0**(-1.0)
-                    self.two_d_label = r'$n_i/n_0$'
-                else:
-                    self.zval = self.densi
-                    self.two_d_label = r'$n_i$'
-            if self.FigWrap.GetPlotParam('dens_type') == 2:
-                if self.FigWrap.GetPlotParam('normalize_density'):
-                    self.zval = self.dense*self.ppc0**(-1.0)
-                    self.two_d_label = r'$n_e/n_0$'
-                else:
-                    self.zval = self.dense
-                    self.two_d_label = r'$n_e$'
-            if self.FigWrap.GetPlotParam('dens_type') == 3:
-                if self.FigWrap.GetPlotParam('normalize_density'):
-                    self.zval = self.rho*self.ppc0**(-1.0)
-                    self.two_d_label = r'$\rho/n_0$'
-                else:
-                    self.zval = self.rho
-                    self.two_d_label = r'$\rho$'
-
-            if self.FigWrap.GetPlotParam('dens_type') == 4:
-                if self.FigWrap.GetPlotParam('normalize_density'):
-                    self.zval = self.divE*self.ppc0**(-1.0)
-                    self.two_d_label = r'${\rm divE}/n_0$'
-                else:
-                    self.zval = self.divE
-                    self.two_d_label = r'${\rm divE}$'
+            self.zval = self.dens_array()
+            if self.FigWrap.GetPlotParam('normalize_density'):
+                self.zval = self.zval*self.ppc0**(-1.0)
+            self.two_d_label = self.dens_label(self.GetPlotParam('dens_type'), self.GetPlotParam('normalize_density'), True)
 
 
             self.cax = self.axes.imshow(plot_axes.two_d_slice(self, self.zval), norm = self.norm(), origin = 'lower',
@@ -329,14 +317,14 @@ class DensPanel:
             if int(matplotlib.__version__[0]) < 2:
                 self.axes.set_axis_bgcolor(self.GetPlotParam('face_color'))
             else:
-                self.axes.set_facecolor(self.GetPlotParam('face_color'))
+                self.axes.set_facecolor(theme.axes_face(self.GetPlotParam('face_color')))
 
             self.axes.tick_params(labelsize = self.parent.MainParamDict['NumFontSize'], color=tick_color)
 
             plot_axes.apply_limits(self, (self.xmin, self.xmax), (self.ymin, self.ymax))
             horiz_axis, vert_axis = plot_axes.two_d_axes(self)
-            self.axes.set_xlabel(plot_axes.AXIS_LABELS[horiz_axis], labelpad = self.parent.MainParamDict['xLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
-            self.axes.set_ylabel(plot_axes.AXIS_LABELS[vert_axis], labelpad = self.parent.MainParamDict['yLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
+            self.axes.set_xlabel(plot_axes.AXIS_LABELS[horiz_axis], labelpad = self.parent.MainParamDict['xLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
+            self.axes.set_ylabel(plot_axes.AXIS_LABELS[vert_axis], labelpad = self.parent.MainParamDict['yLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
 
 
         else:
@@ -369,7 +357,7 @@ class DensPanel:
             if int(matplotlib.__version__[0]) < 2:
                 self.axes.set_axis_bgcolor(self.GetPlotParam('face_color'))
             else:
-                self.axes.set_facecolor(self.GetPlotParam('face_color'))
+                self.axes.set_facecolor(theme.axes_face(self.GetPlotParam('face_color')))
 
             self.axes.tick_params(labelsize = self.parent.MainParamDict['NumFontSize'], color=tick_color)
 
@@ -381,18 +369,9 @@ class DensPanel:
                 self.axes.set_ylim(top = self.GetPlotParam('v_max'))
 
             # Handle the axes labeling
-            tmp_str = r'$\rm density$'
-            if self.GetPlotParam('dens_type') == 1:
-                tmp_str = r'$n_i$'
-            if self.GetPlotParam('dens_type') == 2:
-                tmp_str = r'$n_e$'
-            if self.GetPlotParam('dens_type') == 3:
-                tmp_str = r'$\rho$'
-
-            if self.GetPlotParam('normalize_density'):
-                tmp_str += r'$\ [n_0]$'
-            self.axes.set_xlabel(plot_axes.AXIS_LABELS[self.prof_axis], labelpad = self.parent.MainParamDict['xLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
-            self.axes.set_ylabel(tmp_str, labelpad = self.parent.MainParamDict['yLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
+            tmp_str = self.dens_label(self.GetPlotParam('dens_type'), self.GetPlotParam('normalize_density'), False)
+            self.axes.set_xlabel(plot_axes.AXIS_LABELS[self.prof_axis], labelpad = self.parent.MainParamDict['xLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
+            self.axes.set_ylabel(tmp_str, labelpad = self.parent.MainParamDict['yLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
 
         if self.GetPlotParam('show_streamlines') and self.GetPlotParam('twoD'):
             streamlines.draw_streamlines(self)
@@ -459,8 +438,8 @@ class DensPanel:
             plot_axes.apply_limits(self, (self.xmin, self.xmax), (self.ymin, self.ymax))
 
             horiz_axis, vert_axis = plot_axes.two_d_axes(self)
-            self.axes.set_xlabel(plot_axes.AXIS_LABELS[horiz_axis], labelpad = self.parent.MainParamDict['xLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
-            self.axes.set_ylabel(plot_axes.AXIS_LABELS[vert_axis], labelpad = self.parent.MainParamDict['yLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
+            self.axes.set_xlabel(plot_axes.AXIS_LABELS[horiz_axis], labelpad = self.parent.MainParamDict['xLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
+            self.axes.set_ylabel(plot_axes.AXIS_LABELS[vert_axis], labelpad = self.parent.MainParamDict['yLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
             self.vmin = self.cax.get_array().min()
             if self.GetPlotParam('set_v_min'):
                 self.vmin = self.GetPlotParam('v_min')
@@ -601,18 +580,33 @@ class DensSettings(Tk.Toplevel):
         cb.grid(row = 1, sticky = Tk.W)
 
         # the Radiobox Control to choose the Field Type
-        self.DensList = ['dens', 'dens_i', 'dens_e', 'rho', 'divE']
+        self.DensList = ['dens', 'dens_i', 'dens_e', 'rho', 'divE', 'species']
         self.DensTypeVar  = Tk.IntVar()
         self.DensTypeVar.set(self.parent.GetPlotParam('dens_type'))
 
         ttk.Label(self.frm, text='Choose Density:').grid(row = 2, sticky = Tk.W)
+
+        # The species in this run, which Tristan v1 data does not split out
+        app = self.parent.parent
+        self.species = data_loading.species_list(app.PathDict['Flds'][app.TimeStep.value-1])
 
         for i in range(len(self.DensList)):
             ttk.Radiobutton(self.frm,
                 text=self.DensList[i],
                 variable=self.DensTypeVar,
                 command = self.RadioField,
+                state = 'disabled' if self.DensList[i] == 'species' and not self.species else None,
                 value=i).grid(row = 3+i//2, column = i-2*(i//2), sticky =Tk.W)
+
+        if self.species:
+            self.SpeciesNames = {self.species_name(*sp): sp[0] for sp in self.species}
+            current = [name for name, num in self.SpeciesNames.items() if num == self.parent.GetPlotParam('dens_species')]
+            current = current[0] if current else list(self.SpeciesNames)[0]
+            self.SpeciesVar = Tk.StringVar(self)
+            self.SpeciesVar.set(current)
+            self.SpeciesVar.trace('w', self.SpeciesChanged)
+            ttk.Label(self.frm, text='Species:').grid(row = 5, column = 2, sticky = Tk.W)
+            ttk.OptionMenu(self.frm, self.SpeciesVar, current, *tuple(self.SpeciesNames)).grid(row = 5, column = 3, sticky = Tk.W + Tk.E)
 
 
         # Control whether or not Cbar is shown
@@ -777,49 +771,7 @@ class DensSettings(Tk.Toplevel):
         elif np.isnan(self.parent.ppc0):
             self.NormDVar.set(self.parent.GetPlotParam('normalize_density'))
         else:
-            # First see if the plot is 2d and change the labels if necessary
-            if self.parent.GetPlotParam('twoD')==1:
-                tmp_str = ''
-                if self.parent.GetPlotParam('dens_type') == 0:
-                    tmp_str += r'$n$'
-                if self.parent.GetPlotParam('dens_type') == 1:
-                    tmp_str += r'$n_i$'
-                if self.parent.GetPlotParam('dens_type') == 2:
-                    tmp_str += r'$n_e$'
-                if self.parent.GetPlotParam('dens_type') == 3:
-                    tmp_str += r'$\rho$'
-                if self.parent.GetPlotParam('dens_type') == 4:
-                    tmp_str += r'${\rm divE}$'
-                if self.NormDVar.get():
-                    tmp_str += r'$\ [n_0]$'
-                self.parent.an_2d.set_text(tmp_str)
-            # Now for the 1d label
-            else:
-                if self.parent.GetPlotParam('dens_type') == 0:
-                    if self.NormDVar.get():
-                        self.parent.axes.set_ylabel(r'${\rm density}\ [n_0]$', size = self.parent.parent.MainParamDict['AxLabelSize'])
-                    else:
-                        self.parent.axes.set_ylabel('density', size = self.parent.parent.MainParamDict['AxLabelSize'])
-                if self.parent.GetPlotParam('dens_type') == 1:
-                    if self.NormDVar.get():
-                        self.parent.axes.set_ylabel(r'$n_i\ [n_0]$', size = self.parent.parent.MainParamDict['AxLabelSize'])
-                    else:
-                        self.parent.axes.set_ylabel(r'$n_i$', size = self.parent.parent.MainParamDict['AxLabelSize'])
-                if self.parent.GetPlotParam('dens_type') == 2:
-                    if self.NormDVar.get():
-                        self.parent.axes.set_ylabel(r'$n_e\ [n_0]$', size = self.parent.parent.MainParamDict['AxLabelSize'])
-                    else:
-                        self.parent.axes.set_ylabel(r'$n_e$', size = self.parent.parent.MainParamDict['AxLabelSize'])
-                if self.parent.GetPlotParam('dens_type') == 3:
-                    if self.NormDVar.get():
-                        self.parent.axes.set_ylabel(r'$\rho\ [n_0]$', size = self.parent.parent.MainParamDict['AxLabelSize'])
-                    else:
-                        self.parent.axes.set_ylabel(r'$\rho$', size = self.parent.parent.MainParamDict['AxLabelSize'])
-                if self.parent.GetPlotParam('dens_type') == 4:
-                    if self.NormDVar.get():
-                        self.parent.axes.set_ylabel(r'${\rm divE}\ [n_0]$', size = self.parent.parent.MainParamDict['AxLabelSize'])
-                    else:
-                        self.parent.axes.set_ylabel(r'${\rm divE}$', size = self.parent.parent.MainParamDict['AxLabelSize'])
+            self.SetLabel(self.parent.GetPlotParam('dens_type'), self.NormDVar.get())
 
             self.parent.SetPlotParam('normalize_density', self.NormDVar.get())#, update_plot = self.parent.GetPlotParam('dens_type')==0)
 
@@ -922,68 +874,32 @@ class DensSettings(Tk.Toplevel):
         if self.DensTypeVar.get() == self.parent.GetPlotParam('dens_type'):
             pass
         else:
-            if self.parent.GetPlotParam('twoD'):
-                if self.DensTypeVar.get() == 0:
-                    if self.parent.GetPlotParam('normalize_density'):
-                        self.parent.an_2d.set_text(r'$n/n_0$')
-                    else:
-                        self.parent.an_2d.set_text(r'$n$')
-
-                elif self.DensTypeVar.get() == 1:
-                    if self.parent.GetPlotParam('normalize_density'):
-                        self.parent.an_2d.set_text(r'$n_i/n_0$')
-                    else:
-                        self.parent.an_2d.set_text(r'$n_i$')
-
-                elif self.DensTypeVar.get() == 2:
-                    if self.parent.GetPlotParam('normalize_density'):
-                        self.parent.an_2d.set_text(r'$n_e/n_0$')
-                    else:
-                        self.parent.an_2d.set_text(r'$n_e$')
-                elif self.DensTypeVar.get() == 3:
-                    if self.parent.GetPlotParam('normalize_density'):
-                        self.parent.an_2d.set_text(r'$\rho/n_0$')
-                    else:
-                        self.parent.an_2d.set_text(r'$\rho$')
-                elif self.DensTypeVar.get() == 4:
-                    if self.parent.GetPlotParam('normalize_density'):
-                        self.parent.an_2d.set_text(r'${\rm divE}/n_0$')
-                    else:
-                        self.parent.an_2d.set_text(r'${\rm divE}$')
-
-            else:
-                if self.DensTypeVar.get() == 0:
-                    if self.parent.GetPlotParam('normalize_density'):
-                        self.parent.axes.set_ylabel(r'${\rm density}\ [n_0]$', size = self.parent.parent.MainParamDict['AxLabelSize'])
-                    else:
-                        self.parent.axes.set_ylabel(r'$\rm density$', size = self.parent.parent.MainParamDict['AxLabelSize'])
-
-
-                elif self.DensTypeVar.get() ==1:
-                    if self.parent.GetPlotParam('normalize_density'):
-                        self.parent.axes.set_ylabel(r'$n_i\ [n_0]$', size = self.parent.parent.MainParamDict['AxLabelSize'])
-                    else:
-                        self.parent.axes.set_ylabel(r'$n_i$', size = self.parent.parent.MainParamDict['AxLabelSize'])
-
-                elif self.DensTypeVar.get() ==2:
-                    if self.parent.GetPlotParam('normalize_density'):
-                        self.parent.axes.set_ylabel(r'$n_e\ [n_0]$', size = self.parent.parent.MainParamDict['AxLabelSize'])
-                    else:
-                        self.parent.axes.set_ylabel(r'$n_e$', size = self.parent.parent.MainParamDict['AxLabelSize'])
-                elif self.DensTypeVar.get() ==3:
-                    if self.parent.GetPlotParam('normalize_density'):
-                        self.parent.axes.set_ylabel(r'$\rho\ [n_0]$', size = self.parent.parent.MainParamDict['AxLabelSize'])
-                    else:
-                        self.parent.axes.set_ylabel(r'$\rho$', size = self.parent.parent.MainParamDict['AxLabelSize'])
-                elif self.DensTypeVar.get() == 4:
-                    if self.parent.GetPlotParam('normalize_density'):
-                        self.parent.axes.set_ylabel(r'${\rm divE}\ [n_0]$', size = self.parent.parent.MainParamDict['AxLabelSize'])
-                    else:
-                        self.parent.axes.set_ylabel(r'${\rm divE}$', size = self.parent.parent.MainParamDict['AxLabelSize'])
-
+            self.SetLabel(self.DensTypeVar.get(), self.parent.GetPlotParam('normalize_density'))
 
             self.parent.SetPlotParam('dens_type', self.DensTypeVar.get())
 
+
+    @staticmethod
+    def species_name(num, mass, charge):
+        name = '%d: q=%g, m=%g' % (num, charge, mass)
+        return name + ' (massless)' if mass <= 0 else name
+
+    def SetLabel(self, dens_type, normalized, species = None):
+        '''Relabel the plot, which a refresh does not do, for a new density type.'''
+        if self.parent.GetPlotParam('twoD'):
+            self.parent.an_2d.set_text(self.parent.dens_label(dens_type, normalized, True, species))
+        else:
+            self.parent.axes.set_ylabel(self.parent.dens_label(dens_type, normalized, False, species),
+                                        size = self.parent.parent.MainParamDict['AxLabelSize'])
+
+    def SpeciesChanged(self, *args):
+        species = self.SpeciesNames[self.SpeciesVar.get()]
+        if species == self.parent.GetPlotParam('dens_species'):
+            return
+        showing = self.parent.GetPlotParam('dens_type') == 5
+        if showing:
+            self.SetLabel(5, self.parent.GetPlotParam('normalize_density'), species)
+        self.parent.SetPlotParam('dens_species', species, update_plot = showing)
 
     def OnClosing(self):
         self.parent.settings_window = None

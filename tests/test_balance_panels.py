@@ -53,6 +53,12 @@ class FakeApp:
     def GetSharedAxes(self, pos):
         return None, None
 
+    def PanelPositions(self):
+        return [(0, 0)]
+
+    def CellSpec(self, pos):
+        return self.gs0[tuple(pos)]
+
 
 class FakeWrap:
     def __init__(self, app, panel_class, **params):
@@ -135,3 +141,22 @@ def test_sums_are_cached_across_panels():
     second = FakeWrap(app, PressureBalancePanel)
     second.graph.LoadData()
     assert len(app._balance_cache) == 2   # the particle sums and the binned fields, once each
+
+
+@pytest.mark.parametrize('outside', [False, True])
+def test_crowded_legend_fits_in_a_small_window(outside):
+    '''A legend with many terms shrinks to fit rather than running off screen.'''
+    app = FakeApp('v2')
+    app.figure.set_size_inches(3, 2)
+    app.MainParamDict.update(HorizontalCbars=False, legendLabelSize=12)
+    app.cbar_extent = [4, 90, 95, 100]
+    wrap = FakeWrap(app, PressureBalancePanel, species=3, split_pressure=True, legend_outside=outside,
+                    force_terms=','.join(PressureBalancePanel.TERM_NAMES))
+    app.load(wrap.graph.set_plot_keys())
+    wrap.graph.LoadData()
+    wrap.graph.draw()
+    canvas = FigureCanvasAgg(app.figure)
+    canvas.draw()
+    box = wrap.graph.legend.get_window_extent(canvas.get_renderer())
+    fig = app.figure.bbox
+    assert box.x1 <= fig.x1 + 1 and box.y0 >= fig.y0 - 1

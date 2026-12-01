@@ -22,8 +22,9 @@ from moments_panel import MomentsPanel
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from PIL import Image
 
-matplotlib.rcParams['mathtext.fontset'] = 'stix'
-matplotlib.rcParams['font.family'] = 'STIXGeneral'
+import theme
+# Batch figures are for papers and talks: always the light theme
+theme.apply_mpl(theme.LIGHT, minor_ticks=True)
 matplotlib.rcParams['image.origin'] = 'upper'
 import argparse
 

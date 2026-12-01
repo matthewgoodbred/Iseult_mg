@@ -18,6 +18,7 @@ import qt_compat as Tk
 from qt_compat import ttk
 
 import matplotlib
+import theme
 import matplotlib.gridspec as gridspec
 import matplotlib.transforms as transforms
 import numpy as np
@@ -190,9 +191,11 @@ class BalancePanel:
         width = float(self.GetPlotParam('trans_width'))
         width = max(dh, self.AUTO_WIDTH) if width <= 0 else width
         # Across the slice, the axis in the 2D plane is centred on the 2D
-        # viewport, or averaged over all of it; the one out of the plane is
-        # centred on the plane itself.
+        # viewport, averaged over all of it, or centred on the position set in
+        # the main settings; the one out of the plane is centred on the plane
+        # itself.
         averaged = plot_axes.averages_lineouts(self)
+        at_position = plot_axes.lineout_at_position(self)
         view = plot_axes.lineout_viewport(self)
         trans = {}
         key_parts = ['balance', axis, str(nh)]
@@ -203,7 +206,9 @@ class BalancePanel:
                 trans[other] = (None, None, 1)
                 key_parts.append(f'{other}:all')
                 continue
-            if other in view:
+            if other in view and at_position:
+                center = plot_axes.lineout_position_index(self.parent, other) * self.istep / self.c_omp
+            elif other in view:
                 low, high = view[other]
                 center = 0.5 * (low + high)
                 if averaged and high - low > 0:
@@ -431,12 +436,12 @@ class BalancePanel:
     ####
 
     def draw(self):
-        self.gs = gridspec.GridSpecFromSubplotSpec(100, 100, subplot_spec=self.parent.gs0[self.FigWrap.pos])
+        self.gs = gridspec.GridSpecFromSubplotSpec(100, 100, subplot_spec=self.parent.CellSpec(self.FigWrap.pos))
         extent = self.gs[self.parent.axes_extent[0]:self.parent.axes_extent[1],
                          self.parent.axes_extent[2]:self.parent.axes_extent[3]]
         share_x_ax, _ = self.parent.GetSharedAxes(self.FigWrap.pos)
         self.axes = self.figure.add_subplot(extent, sharex=share_x_ax)
-        self.axes.tick_params(labelsize=self.parent.MainParamDict['NumFontSize'], color='black')
+        self.axes.tick_params(labelsize=self.parent.MainParamDict['NumFontSize'], color = theme.fg())
         self.zero_line = self.axes.axhline(0.0, color='0.6', lw=0.6, zorder=0)
         self.lines = {}
         self.legend = None
@@ -491,8 +496,8 @@ class BalancePanel:
         plot_axes.apply_limits(self, (self.stencil.h_edges[0], self.stencil.h_edges[-1]))
         main = self.parent.MainParamDict
         self.axes.set_xlabel(plot_axes.AXIS_LABELS[self.stencil.axis], labelpad=main['xLabelPad'],
-                             color='black', size=main['AxLabelSize'])
-        self.axes.set_ylabel(self.ylabel(), labelpad=main['yLabelPad'], color='black', size=main['AxLabelSize'])
+                             color = theme.fg(), size=main['AxLabelSize'])
+        self.axes.set_ylabel(self.ylabel(), labelpad=main['yLabelPad'], color = theme.fg(), size=main['AxLabelSize'])
 
     def legend_outside(self):
         return bool(self.GetPlotParam('legend_outside'))
@@ -519,6 +524,7 @@ class BalancePanel:
         else:
             kwargs.update(loc=1, ncol=1 if len(handles) < 6 else 2)
         self.legend = self.axes.legend(handles, labels, **kwargs)
+        self._fit_legend(handles, labels, kwargs)
         self.legend.get_frame().set_facecolor('k')
         self.legend.get_frame().set_linewidth(0.0)
         self.legend.set_visible(bool(self.GetPlotParam('show_legend')) and bool(handles))
@@ -528,6 +534,71 @@ class BalancePanel:
         if self.GetPlotParam('legend_loc') != 'N/A':
             loc = self.GetPlotParam('legend_loc').split()
             self.legend._set_loc((float(loc[0]), float(loc[1])))
+
+    def _legend_room(self, pinned_right=False):
+        '''The (width, height) in pixels the legend may take up without
+        leaving the window: inside the axes for an ordinary legend, and
+        between its anchor and the edge of the figure when it sits in the
+        colorbar slot (or anywhere across the figure once pinned to its right
+        edge).'''
+        fig = self.figure.bbox
+        ax = self.axes.get_window_extent()
+        if not self._legend_was_outside:
+            return ax.width, ax.height
+        if self.parent.MainParamDict['HorizontalCbars']:
+            return fig.x1 - ax.x0, fig.y1 - ax.y1
+        if pinned_right:
+            return fig.width, ax.y1 - fig.y0
+        ext = self.parent.cbar_extent
+        slot = self.gs[ext[0]:ext[1], ext[2]:ext[3]].get_position(self.figure)
+        return fig.x1 - slot.x0 * fig.width, ax.y1 - fig.y0
+
+    def _fit_legend(self, handles, labels, kwargs):
+        '''Keep the legend on screen. If it will not fit in the colorbar slot
+        even at the smallest font, pin it to the right edge of the window,
+        over the axes, instead.'''
+        if not handles:
+            return
+        start = dict(kwargs)
+        if self._try_fit_legend(handles, labels, kwargs, self._legend_room()):
+            return
+        if self._legend_was_outside and not self.parent.MainParamDict['HorizontalCbars']:
+            kwargs.clear()
+            kwargs.update(start)
+            kwargs.update(loc='upper right', bbox_to_anchor=(1.0, 1.0))
+            self._replace_legend(handles, labels, kwargs)
+            self._try_fit_legend(handles, labels, kwargs, self._legend_room(pinned_right=True))
+
+    def _replace_legend(self, handles, labels, kwargs):
+        self.legend.remove()
+        self.legend = self.axes.legend(handles, labels, **kwargs)
+
+    def _try_fit_legend(self, handles, labels, kwargs, room, min_size=4.0):
+        '''Spread the legend over more columns when it is too tall and use a
+        smaller font when it is too wide (or more columns would make it too
+        wide). True once it fits in room = (width, height) in pixels.'''
+        room_w, room_h = room
+        if room_w <= 0 or room_h <= 0:
+            return True
+        try:
+            renderer = self.figure.canvas.get_renderer()
+        except AttributeError:
+            renderer = self.figure._get_renderer()
+        size = float(kwargs['fontsize'])
+        ncol = kwargs.get('ncol', 1)
+        while True:
+            box = self.legend.get_window_extent(renderer)
+            too_tall, too_wide = box.height > room_h, box.width > room_w
+            if not (too_tall or too_wide):
+                return True
+            if too_tall and not too_wide and ncol < len(handles) and box.width / ncol * (ncol + 1) <= room_w:
+                ncol += 1
+            else:
+                size *= 0.9
+                if size < min_size:
+                    return False
+            kwargs.update(fontsize=size, ncol=ncol)
+            self._replace_legend(handles, labels, kwargs)
 
     ####
     #
@@ -977,8 +1048,10 @@ class BalanceSettings(Tk.Toplevel):
         axis = plot_axes.plot_axis_name(self.parent)
         loc = ttk.Frame(box)
         loc.grid(row=1, column=0, sticky=Tk.W, pady=(2, 0))
-        how = 'Averaged over' if plot_axes.averages_lineouts(self.parent) else 'Through the centre of'
-        ttk.Label(loc, text=how + ' the 2D view (set in the main window\'s "1D lineouts").',
+        how = {plot_axes.LINEOUT_CENTER: 'Through the centre of the 2D view',
+               plot_axes.LINEOUT_AVERAGE: 'Averaged over the 2D view',
+               plot_axes.LINEOUT_AT_POSITION: 'At the position'}[plot_axes.lineout_mode(self.parent.parent)]
+        ttk.Label(loc, text=how + ' set in the main window\'s "1D lineouts".',
                   foreground='gray35').pack(side=Tk.LEFT)
 
         line = ttk.Frame(box)

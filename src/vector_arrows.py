@@ -181,17 +181,16 @@ def on_limits_changed(panel):
 
     def execute_update():
         main_app._zoom_timer_id = None
-        for row in range(main_app.MainParamDict['NumOfRows']):
-            for col in range(main_app.MainParamDict['NumOfCols']):
-                subplot = main_app.SubPlotList[row][col]
-                if subplot is not None and hasattr(subplot, 'graph') and subplot.graph is not None:
-                    g = subplot.graph
-                    if subplot.chartType not in ('FieldsPlot', 'DensityPlot') or subplot.draw_failed:
-                        # only these panels have vectors to draw
-                        continue
-                    if hasattr(g, 'GetPlotParam') and g.GetPlotParam("show_vectors"):
-                        if hasattr(g, 'c_omp') and hasattr(g, 'istep'):
-                            refresh_vectors(g)
+        for row, col in main_app.PanelPositions():
+            subplot = main_app.SubPlotList[row][col]
+            if subplot is not None and hasattr(subplot, 'graph') and subplot.graph is not None:
+                g = subplot.graph
+                if subplot.chartType not in ('FieldsPlot', 'DensityPlot') or subplot.draw_failed:
+                    # only these panels have vectors to draw
+                    continue
+                if hasattr(g, 'GetPlotParam') and g.GetPlotParam("show_vectors"):
+                    if hasattr(g, 'c_omp') and hasattr(g, 'istep'):
+                        refresh_vectors(g)
         main_app.canvas.draw_idle()
 
     # Schedule the update to run after 50ms (after limits-changed propagation has fully completed)

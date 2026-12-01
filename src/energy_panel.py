@@ -1,4 +1,5 @@
 import matplotlib
+import theme
 import numpy as np
 import numpy.ma as ma
 import sys
@@ -154,7 +155,7 @@ class EnergyPanel:
 
 
         if self.GetPlotParam('masked'):
-            self.tick_color = 'k'
+            self.tick_color = theme.fg()
         else:
             self.tick_color = 'white'
 
@@ -231,12 +232,12 @@ class EnergyPanel:
         if int(matplotlib.__version__[0]) < 2:
             self.axes.set_axis_bgcolor(self.GetPlotParam('face_color'))
         else:
-            self.axes.set_facecolor(self.GetPlotParam('face_color'))
+            self.axes.set_facecolor(theme.axes_face(self.GetPlotParam('face_color')))
 
         self.axes.tick_params(labelsize = self.parent.MainParamDict['NumFontSize'], color=self.tick_color)
 
-        self.axes.set_xlabel(self.x_label, labelpad = self.parent.MainParamDict['xLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
-        self.axes.set_ylabel(self.y_label, labelpad = self.parent.MainParamDict['yLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
+        self.axes.set_xlabel(self.x_label, labelpad = self.parent.MainParamDict['xLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
+        self.axes.set_ylabel(self.y_label, labelpad = self.parent.MainParamDict['yLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
 
         self.refresh()
 
@@ -277,8 +278,8 @@ class EnergyPanel:
             self.shock_line.set_xdata([self.parent.shock_loc,self.parent.shock_loc])
 
         self.UpdateLabelsandColors()
-        self.axes.set_xlabel(self.x_label, labelpad = self.parent.MainParamDict['xLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
-        self.axes.set_ylabel(self.y_label, labelpad = self.parent.MainParamDict['yLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
+        self.axes.set_xlabel(self.x_label, labelpad = self.parent.MainParamDict['xLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
+        self.axes.set_ylabel(self.y_label, labelpad = self.parent.MainParamDict['yLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
 
         if self.GetPlotParam('set_y_min'):
             self.ymin = self.GetPlotParam('y_min')

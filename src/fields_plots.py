@@ -2,6 +2,7 @@
 import qt_compat as Tk
 from qt_compat import ttk, messagebox
 import matplotlib
+import theme
 import numpy as np
 import numpy.ma as ma
 import new_cmaps
@@ -22,6 +23,19 @@ MAGNITUDE_TYPES = {6: ('b', 1), 7: ('b', 2), 8: ('e', 1), 9: ('e', 2)}
 EDOTJ_TYPE = 10
 # Field types that are a single scalar, shown through the x slot
 SCALAR_TYPES = set(MAGNITUDE_TYPES) | {EDOTJ_TYPE}
+
+def field_family(field_type):
+    """The B (0) or E (1) field type a magnitude type belongs to, else field_type itself."""
+    if field_type in MAGNITUDE_TYPES:
+        return 0 if MAGNITUDE_TYPES[field_type][0] == 'b' else 1
+    return field_type
+
+def magnitude_type(family, power):
+    """The field_type plotting |B|**power (family 0) or |E|**power (family 1)."""
+    prefix = 'b' if family == 0 else 'e'
+    for ftype, val in MAGNITUDE_TYPES.items():
+        if val == (prefix, power):
+            return ftype
 
 def norm_suffix(field_type):
     """The '/B_0' style label suffix for a normalized field type ('' if none)."""
@@ -547,10 +561,10 @@ class FieldsPanel:
 
 
         # Set the tick color
-        tick_color = 'black'
+        tick_color = theme.fg()
 
         # Create a gridspec to handle spacing better
-        self.gs = gridspec.GridSpecFromSubplotSpec(100,100, subplot_spec = self.parent.gs0[self.FigWrap.pos])
+        self.gs = gridspec.GridSpecFromSubplotSpec(100,100, subplot_spec = self.parent.CellSpec(self.FigWrap.pos))
 
         # Now that the data is loaded, start making the plots
         if self.GetPlotParam('twoD'):
@@ -680,14 +694,14 @@ class FieldsPanel:
             if int(matplotlib.__version__[0]) < 2:
                 self.axes.set_axis_bgcolor(self.GetPlotParam('face_color'))
             else:
-                self.axes.set_facecolor(self.GetPlotParam('face_color'))
+                self.axes.set_facecolor(theme.axes_face(self.GetPlotParam('face_color')))
             self.axes.tick_params(labelsize = self.parent.MainParamDict['NumFontSize'], color=tick_color)
 
             plot_axes.apply_limits(self, (self.xmin, self.xmax), (self.ymin, self.ymax))
             self.cax.set_interpolation(self.GetPlotParam('interpolation'))
             horiz_axis, vert_axis = plot_axes.two_d_axes(self)
-            self.axes.set_xlabel(plot_axes.AXIS_LABELS[horiz_axis], labelpad = self.parent.MainParamDict['xLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
-            self.axes.set_ylabel(plot_axes.AXIS_LABELS[vert_axis], labelpad = self.parent.MainParamDict['yLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
+            self.axes.set_xlabel(plot_axes.AXIS_LABELS[horiz_axis], labelpad = self.parent.MainParamDict['xLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
+            self.axes.set_ylabel(plot_axes.AXIS_LABELS[vert_axis], labelpad = self.parent.MainParamDict['yLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
 
         else: # It's 1D
             share_x_ax, share_y_ax = self.parent.GetSharedAxes(self.FigWrap.pos)
@@ -770,7 +784,7 @@ class FieldsPanel:
             if int(matplotlib.__version__[0]) < 2:
                 self.axes.set_axis_bgcolor(self.GetPlotParam('face_color'))
             else:
-                self.axes.set_facecolor(self.GetPlotParam('face_color'))
+                self.axes.set_facecolor(theme.axes_face(self.GetPlotParam('face_color')))
             self.axes.tick_params(labelsize = self.parent.MainParamDict['NumFontSize'], color=tick_color)
 
 
@@ -782,13 +796,13 @@ class FieldsPanel:
             if self.GetPlotParam('set_v_max'):
                 self.axes.set_ylim(top = self.GetPlotParam('v_max'))
 
-            self.axes.set_xlabel(plot_axes.AXIS_LABELS[self.prof_axis], labelpad = self.parent.MainParamDict['xLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
+            self.axes.set_xlabel(plot_axes.AXIS_LABELS[self.prof_axis], labelpad = self.parent.MainParamDict['xLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
             tmplblstr = self.GetPlotParam('yaxis_label')[self.GetPlotParam('field_type')]
 
             if self.GetPlotParam('normalize_fields'):
                 tmplblstr += norm_suffix(self.GetPlotParam('field_type'))
 
-            self.axes.set_ylabel(tmplblstr, labelpad = self.parent.MainParamDict['yLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
+            self.axes.set_ylabel(tmplblstr, labelpad = self.parent.MainParamDict['yLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
         ####
         # FFT REGION PLOTTING CODE
         ####
@@ -957,8 +971,8 @@ class FieldsPanel:
             if self.GetPlotParam('show_shock'):
                 plot_axes.move_marker_line(self, self.shockline_2d, 'x', self.parent.shock_loc)
             horiz_axis, vert_axis = plot_axes.two_d_axes(self)
-            self.axes.set_xlabel(plot_axes.AXIS_LABELS[horiz_axis], labelpad = self.parent.MainParamDict['xLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
-            self.axes.set_ylabel(plot_axes.AXIS_LABELS[vert_axis], labelpad = self.parent.MainParamDict['yLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
+            self.axes.set_xlabel(plot_axes.AXIS_LABELS[horiz_axis], labelpad = self.parent.MainParamDict['xLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
+            self.axes.set_ylabel(plot_axes.AXIS_LABELS[vert_axis], labelpad = self.parent.MainParamDict['yLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
 
         if self.GetPlotParam('show_streamlines') and self.GetPlotParam('twoD'):
             streamlines.refresh_streamlines(self)
@@ -1082,20 +1096,22 @@ class FieldSettings(Tk.Toplevel):
                 command = self.Change2d)
         cb.grid(row = 1, sticky = Tk.W)
 
-        # the Radiobox Control to choose the Field Type
-        self.FieldList = ['B Field', 'E field', 'J [current]', 'User Defined', 'Vi (ion vel)', 'Ve (electron vel)',
-                          '|B| (B magnitude)', '|B|^2', '|E| (E magnitude)', '|E|^2', 'E\u00b7J']
+        # the Radiobox Control to choose the Field Type. |B|, |B|^2, |E| and |E|^2
+        # are picked from the B and E field's dimension checkboxes, so the
+        # radio variable holds the field family (0 for B, 1 for E).
+        self.FieldList = [('B Field', 0), ('E field', 1), ('J [current]', 2), ('User Defined', 3),
+                          ('Vi (ion vel)', 4), ('Ve (electron vel)', 5), ('E\u00b7J', EDOTJ_TYPE)]
         self.FieldTypeVar  = Tk.IntVar()
-        self.FieldTypeVar.set(self.parent.GetPlotParam('field_type'))
+        self.FieldTypeVar.set(field_family(self.parent.GetPlotParam('field_type')))
 
         ttk.Label(self.frm, text='Choose Field:').grid(row = 2, sticky = Tk.W)
 
-        for i in range(len(self.FieldList)):
+        for i, (text, value) in enumerate(self.FieldList):
             ttk.Radiobutton(self.frm,
-                text=self.FieldList[i],
+                text=text,
                 variable=self.FieldTypeVar,
                 command = self.RadioField,
-                value=i).grid(row = 3+i, sticky =Tk.W)
+                value=value).grid(row = 3+i, sticky =Tk.W)
 
         # the Check boxes for the dimension
         self.label = ttk.Label(self.frm, text='Dimension:')
@@ -1121,6 +1137,23 @@ class FieldSettings(Tk.Toplevel):
             variable = self.ShowZVar,
             command = self.Selector)
         self.cbz.grid(row = 5, column = 1, sticky = Tk.W)
+
+        # Magnitude checkboxes, only shown for the B and E fields
+        self.ShowMagVar = Tk.IntVar(self)
+        self.cbmag = ttk.Checkbutton(self.frm, text = "Show |B|",
+            variable = self.ShowMagVar,
+            command = lambda: self.MagSelector(1))
+        self.ShowMag2Var = Tk.IntVar(self)
+        self.cbmag2 = ttk.Checkbutton(self.frm, text = "Show |B|^2",
+            variable = self.ShowMag2Var,
+            command = lambda: self.MagSelector(2))
+        if self.parent.GetPlotParam('field_type') in MAGNITUDE_TYPES:
+            # The magnitude goes through the x slot, but the x box stays unchecked
+            self.ShowMagVar.set(MAGNITUDE_TYPES[self.parent.GetPlotParam('field_type')][1] == 1)
+            self.ShowMag2Var.set(MAGNITUDE_TYPES[self.parent.GetPlotParam('field_type')][1] == 2)
+            self.ShowXVar.set(False)
+        self.UpdateMagButtons()
+
         if self.FieldTypeVar.get()==3:
             # ADD BUTTONS TO DEFINE THE FUNCTIONS
             self.df1button = ttk.Button(self.frm, text = 'Def F1', command = self.OpenDef1)
@@ -1349,7 +1382,7 @@ class FieldSettings(Tk.Toplevel):
                 if self.NormFieldVar.get():
                     tmplblstr += norm_suffix(self.parent.GetPlotParam('field_type'))
 
-                self.parent.axes.set_ylabel(tmplblstr, labelpad = self.parent.parent.MainParamDict['yLabelPad'], color = 'black', size = self.parent.parent.MainParamDict['AxLabelSize'])
+                self.parent.axes.set_ylabel(tmplblstr, labelpad = self.parent.parent.MainParamDict['yLabelPad'], color = theme.fg(), size = self.parent.parent.MainParamDict['AxLabelSize'])
 
 
             self.parent.SetPlotParam('normalize_fields', self.NormFieldVar.get())
@@ -1402,27 +1435,61 @@ class FieldSettings(Tk.Toplevel):
             self.parent.SetPlotParam('set_v_max', self.setZmaxVar.get())
 
     def RadioField(self):
-        if self.FieldTypeVar.get() == self.parent.GetPlotParam('field_type'):
+        new_type = self.FieldTypeVar.get()
+        cur_type = self.parent.GetPlotParam('field_type')
+        if new_type in (0, 1) and cur_type in MAGNITUDE_TYPES:
+            # Switching between B and E keeps showing the magnitude
+            new_type = magnitude_type(new_type, MAGNITUDE_TYPES[cur_type][1])
+        self.SetFieldType(new_type)
+
+    def UpdateMagButtons(self):
+        """Show the |B| or |E| checkboxes only when the B or E field is chosen."""
+        family = self.FieldTypeVar.get()
+        if family in (0, 1):
+            letter = 'B' if family == 0 else 'E'
+            self.cbmag.config(text='Show |%s|' % letter)
+            self.cbmag2.config(text='Show |%s|^2' % letter)
+            self.cbmag.grid(row = 6, column = 1, sticky = Tk.W)
+            self.cbmag2.grid(row = 7, column = 1, sticky = Tk.W)
+        else:
+            self.ShowMagVar.set(False)
+            self.ShowMag2Var.set(False)
+            self.cbmag.grid_forget()
+            self.cbmag2.grid_forget()
+
+    def MagSelector(self, power):
+        family = self.FieldTypeVar.get()
+        checked = (self.ShowMagVar if power == 1 else self.ShowMag2Var).get()
+        if checked:
+            # The magnitude replaces the components; only one magnitude at a time
+            (self.ShowMag2Var if power == 1 else self.ShowMagVar).set(False)
+            self.SetFieldType(magnitude_type(family, power))
+        else:
+            # Back to the components, starting from x
+            self.SetFieldType(family)
+
+    def SetFieldType(self, new_type):
+        if new_type == self.parent.GetPlotParam('field_type'):
             pass
         else:
             if not self.parent.GetPlotParam('twoD'):
-                tmplblstr = self.parent.GetPlotParam('yaxis_label')[self.FieldTypeVar.get()]
+                tmplblstr = self.parent.GetPlotParam('yaxis_label')[new_type]
                 if self.parent.GetPlotParam('normalize_fields'):
-                    tmplblstr += norm_suffix(self.FieldTypeVar.get())
+                    tmplblstr += norm_suffix(new_type)
 
-                self.parent.axes.set_ylabel(tmplblstr, labelpad = self.parent.parent.MainParamDict['yLabelPad'], color = 'black', size = self.parent.parent.MainParamDict['AxLabelSize'])
+                self.parent.axes.set_ylabel(tmplblstr, labelpad = self.parent.parent.MainParamDict['yLabelPad'], color = theme.fg(), size = self.parent.parent.MainParamDict['AxLabelSize'])
 
 
-                self.parent.anx.set_text(self.parent.GetPlotParam('1D_label')[self.FieldTypeVar.get()][0])
-                self.parent.any.set_text(self.parent.GetPlotParam('1D_label')[self.FieldTypeVar.get()][1])
-                self.parent.anz.set_text(self.parent.GetPlotParam('1D_label')[self.FieldTypeVar.get()][2])
+                self.parent.anx.set_text(self.parent.GetPlotParam('1D_label')[new_type][0])
+                self.parent.any.set_text(self.parent.GetPlotParam('1D_label')[new_type][1])
+                self.parent.anz.set_text(self.parent.GetPlotParam('1D_label')[new_type][2])
 
             ####
             #
             # Plot to add UserDef fields
             #
             #####
-            if self.FieldTypeVar.get()==3:
+            if new_type==3:
                 # ADD BUTTONS TO DEFINE THE FUNCTIONS
                 self.df1button = ttk.Button(self.frm, text = 'Def F1', command = self.OpenDef1)
                 self.df1button.grid(row =3, column =2)
@@ -1474,7 +1541,7 @@ class FieldSettings(Tk.Toplevel):
                     self.parent.linez[0].set_visible(False)
                     self.parent.anz.set_visible(False)
 
-            if self.FieldTypeVar.get() in SCALAR_TYPES:
+            if new_type in SCALAR_TYPES:
                 # A magnitude or E.J is a single quantity, shown through the x slot
                 self.ShowXVar.set(True)
                 self.ShowYVar.set(False)
@@ -1488,9 +1555,28 @@ class FieldSettings(Tk.Toplevel):
                     self.parent.linez[0].set_visible(False)
                     self.parent.anz.set_visible(False)
 
-            self.parent.SetPlotParam('field_type', self.FieldTypeVar.get())
+            # The x box stays unchecked while a magnitude rides in the x slot
+            self.ShowXVar.set(self.parent.GetPlotParam('show_x') and new_type not in MAGNITUDE_TYPES)
+            self.parent.SetPlotParam('field_type', new_type)
+        self.UpdateMagButtons()
 
     def Selector(self):
+        if self.parent.GetPlotParam('field_type') in MAGNITUDE_TYPES:
+            # Picking a component replaces the magnitude
+            for key, var in (('show_x', self.ShowXVar), ('show_y', self.ShowYVar), ('show_z', self.ShowZVar)):
+                self.parent.SetPlotParam(key, var.get(), update_plot = False)
+            if not self.parent.GetPlotParam('twoD'):
+                self.parent.linex[0].set_visible(self.ShowXVar.get())
+                self.parent.anx.set_visible(self.ShowXVar.get())
+                self.parent.liney[0].set_visible(self.ShowYVar.get())
+                self.parent.any.set_visible(self.ShowYVar.get())
+                self.parent.linez[0].set_visible(self.ShowZVar.get())
+                self.parent.anz.set_visible(self.ShowZVar.get())
+            self.ShowMagVar.set(False)
+            self.ShowMag2Var.set(False)
+            self.SetFieldType(self.FieldTypeVar.get())
+            return
+
         # First check if it is 2-D:
         if self.parent.GetPlotParam('twoD'):
 

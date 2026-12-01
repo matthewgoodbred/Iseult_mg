@@ -2,6 +2,7 @@
 import numpy as np
 import h5py
 import pathlib
+import re
 import warnings
 import argparse
 
@@ -212,17 +213,16 @@ def __handle_tristan_v2_spectra(spectra_file_path: pathlib.Path, spectra_file: h
 
 # =============================================================================
 def __load_tristan_v2_density(field_file_path: pathlib.Path, field_file: h5py.File, density_number: int, dataset_slice: tuple | slice) -> np.ndarray:
+    """The number density of a single species.
 
-    # Find the parameter file
-    param_file_name = 'params' + field_file_path.suffix
-    param_file_path = field_file_path.parents[0] / param_file_name
-    if not param_file_path.is_file():
-        param_file_path = field_file_path.parents[1] / param_file_name
-
-    with h5py.File(param_file_path, 'r') as param_file:
-        density_data = field_file['dens'+str(density_number)][dataset_slice]
+    Tristan v2 writes dens# weighted by the species mass, except for massless species
+    (e.g. photons), whose dens# is already a number density.
+    """
+    with h5py.File(__find_tristan_v2_params(field_file_path), 'r') as param_file:
         mass = param_file['particles:m' + str(density_number)][0]
-
+    density_data = field_file['dens'+str(density_number)][dataset_slice]
+    if mass <= 0:
+        return density_data
     return density_data / mass
 # =============================================================================
 
@@ -276,6 +276,9 @@ def __load_tristan_v2_density_by_charge(field_file_path: pathlib.Path, field_fil
             if sign == 'negative' and charge >= 0:
                 continue
             mass = param_file['particles:m' + str(species)][0]
+            if mass <= 0:
+                # Massless species (e.g. photons) are not part of the plasma density
+                continue
             contribution = field_file[dataset][dataset_slice] / mass
             if total is None:
                 total = contribution
@@ -378,6 +381,13 @@ def __handle_tristan_v2(file_path: pathlib.Path, file: h5py.File, dataset_name: 
               'specprest':'restframe_unsupported',
               'xsl':'xbins',
               }
+    # Number density of a single species, e.g. 'dens_sp3' for species 3
+    species_match = re.fullmatch(r'dens_sp(\d+)', dataset_name)
+    if species_match:
+        if 'dens' + species_match.group(1) not in file:
+            raise KeyError(f'{file_path} has no density for species {species_match.group(1)}.')
+        return __load_tristan_v2_density(file_path, file, int(species_match.group(1)), dataset_slice)
+
     # Make sure the dataset is properly mapped
     try:
         dataset_name = v2_map[dataset_name]
@@ -543,4 +553,31 @@ def tristan_version(file_path: str | pathlib.Path) -> int:
     file_path = __verify_file_path(pathlib.Path(file_path))
     with h5py.File(file_path, 'r') as file:
         return __detect_tristan_data_version(file)
+# =============================================================================
+
+# =============================================================================
+def species_list(field_file_path: str | pathlib.Path) -> list[tuple[int, float, float]]:
+    """The particle species whose densities are in a fields file.
+
+    Parameters
+    ----------
+    field_file_path : str | pathlib.Path
+        The path to a fields file
+
+    Returns
+    -------
+    list[tuple[int, float, float]]
+        (species number, mass, charge) for each species, in order. Empty for Tristan v1
+        data, which only has the ion and total densities.
+    """
+    field_file_path = __verify_file_path(pathlib.Path(field_file_path))
+    with h5py.File(field_file_path, 'r') as field_file:
+        if __detect_tristan_data_version(field_file) != 2:
+            return []
+        with h5py.File(__find_tristan_v2_params(field_file_path), 'r') as param_file:
+            nspec = int(param_file['particles:nspec'][0])
+            return [(species,
+                     float(param_file['particles:m' + str(species)][0]),
+                     float(param_file['particles:ch' + str(species)][0]))
+                    for species in range(1, nspec + 1) if 'dens' + str(species) in field_file]
 # =============================================================================

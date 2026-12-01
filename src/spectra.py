@@ -2,6 +2,7 @@
 import qt_compat as Tk
 from qt_compat import ttk
 import matplotlib
+import theme
 import numpy as np
 import numpy.ma as ma
 import new_cmaps
@@ -11,6 +12,9 @@ import matplotlib.patheffects as PathEffects
 from scipy.special import kn # Modified Bessel function
 from scipy.stats import linregress
 from scipy.integrate import cumulative_trapezoid
+import plot_axes
+import phase_space
+import prtl_spectra
 def fit_range(dist, left, right, tol):
     """The indices [left, right) of `dist` to fit a power law over, moved
     inwards past bins where it is zero. searchsorted can put either one past
@@ -66,7 +70,17 @@ class SpectralPanel:
                        'BoostedIons' : False, #Show a energy boosted ion plot to compare to electrons
                        'T_legend_loc':  'N/A', # location of temperature legend.
                        'PL_legend_loc': 'N/A',
-                       'face_color': 'gainsboro'} # lcation of power law legend
+                       'face_color': 'gainsboro', # lcation of power law legend
+                       # 0 shows the spectra Tristan saved, 1 bins them from
+                       # the particles. The particles are used anyway when a
+                       # time step has no spectra saved.
+                       'spect_source': 0,
+                       # One of prtl_spectra.QUANTITIES; None falls back to
+                       # 'spectral_type'.
+                       'spect_quantity': None,
+                       'prtl_bins': 100, # bins of a spectrum taken from the particles
+                       # Bin only the particles in the zoomed 2D view
+                       'filter_by_viewport': True}
 
     def __init__(self, parent, figwrapper):
         self.settings_window = None
@@ -83,10 +97,9 @@ class SpectralPanel:
 
         # When the plot is initialized it will look to see if there are other spectral plots.
         self.spect_num = -1 #it will count itself so we have to correct for an off by one error.
-        for i in range(self.parent.MainParamDict['NumOfRows']):
-            for j in range(self.parent.MainParamDict['NumOfCols']):
-                if self.parent.SubPlotList[i][j].chartType == 'SpectraPlot':
-                    self.spect_num+=1
+        for i, j in self.parent.PanelPositions():
+            if self.parent.SubPlotList[i][j].chartType == 'SpectraPlot':
+                self.spect_num+=1
 
         self.dashes = self.parent.dashes_options[min(self.spect_num,len(self.parent.dashes_options)-1)]
         self.RegionFlag = True # Set to true if the region lines need to be written to a phase plot
@@ -100,11 +113,68 @@ class SpectralPanel:
     def ChangePlotType(self, str_arg):
         self.FigWrap.ChangeGraph(str_arg)
 
+    def has_spectra_file(self):
+        '''Whether Tristan saved spectra for the current time step.'''
+        paths = getattr(self.parent, 'PathDict', {}).get('Spect', [])
+        step = self.parent.TimeStep.value - 1
+        return 0 <= step < len(paths) and paths[step] is not None
+
+    def from_particles(self):
+        '''Whether the spectra are binned from the particles, which they are
+        when asked to be or when no spectra were saved for this time step.'''
+        return bool(self.GetPlotParam('spect_source')) or not self.has_spectra_file()
+
+    def quantity(self):
+        '''The quantity the spectrum is taken of, see prtl_spectra.QUANTITIES.'''
+        return prtl_spectra.spectrum_quantity(self.GetPlotParam, self.from_particles())
+
+    def uses_int_region(self):
+        '''Whether the spectra are taken over the range in x set in the
+        Measurements tab, which phase plots then mark.'''
+        return not self.from_particles()
+
+    def shown_species(self):
+        '''The prtl_types shown: 0 for ions, 1 for electrons.'''
+        return [prtl_type for prtl_type, param in ((0, 'show_ions'), (1, 'show_electrons'))
+                if self.GetPlotParam(param)]
+
+    def boost(self):
+        '''The (Gamma, beta) of the Lorentz boost set in the main window, or
+        None. Only a spectrum taken from the particles is boosted.'''
+        if not self.parent.MainParamDict.get('DoLorentzBoost', False):
+            return None
+        return phase_space.boost_factors(self.parent.MainParamDict['GammaBoost'])
+
+    def binned_quantity(self):
+        '''The quantity the particles are binned in. Momentum spectra are made
+        from the energy spectrum, as they are from the saved spectra.'''
+        quantity = self.quantity()
+        return 'energy' if quantity in prtl_spectra.FILE_QUANTITIES else quantity
+
+    def viewport_filtered(self):
+        return self.GetPlotParam('filter_by_viewport') and self.parent.is_viewport_zoomed()
+
+    def momentum_keys(self, prtl_type):
+        binned = self.binned_quantity()
+        # 'energy' and 'beta' need all three components, as 'gamma' does.
+        quantity = binned if binned in phase_space.QUANTITIES else 'gamma'
+        return phase_space.momentum_keys_needed(prtl_type, (quantity,), self.boost() is not None)
+
     def set_plot_keys(self):
         '''A helper function that will insure that each hdf5 file will only be
         opened once per time step'''
         # First make sure that omega_plasma & istep is loaded so we can fix the
         # integrate over the specified regions
+
+        if self.from_particles():
+            self.arrs_needed = ['c_omp', 'istep', 'mi', 'me']
+            # The region selected in a 2D panel can constrain any coordinate.
+            axes = ['x', 'y', 'z'] if self.viewport_filtered() else []
+            for prtl_type in self.shown_species():
+                self.arrs_needed += self.momentum_keys(prtl_type)
+                if axes:
+                    self.arrs_needed += plot_axes.available_position_keys(self, prtl_type, axes)
+            return self.arrs_needed
 
         self.arrs_needed = ['c_omp', 'istep', 'gamma', 'xsl', 'mi', 'me', 'gamma0']
         if self.GetPlotParam('rest_frame'):
@@ -123,17 +193,7 @@ class SpectralPanel:
         self.c_omp = self.FigWrap.LoadKey('c_omp')
         self.istep = self.FigWrap.LoadKey('istep')
 #        self.gamma0 = self.FigWrap.LoadKey('gamma0')[0]
-        self.xsl = self.FigWrap.LoadKey('xsl')/self.c_omp
-        # Load gamma-1 of the spectra
-        self.gamma = self.FigWrap.LoadKey('gamma')
         self.massRatio = self.FigWrap.LoadKey('mi')/self.FigWrap.LoadKey('me')
-        self.keyname = 'spectra_data'
-        if self.GetPlotParam('normalize_spectra'):
-            self.keyname +='_normalized_'
-
-        if self.GetPlotParam('rest_frame'):
-            self.keyname +='in_rest_frame'
-
 
         # Select the x-range from which to take the spectra
         self.e_left_loc = self.GetPlotParam('ElectronLeft')
@@ -150,6 +210,20 @@ class SpectralPanel:
         if self.GetPlotParam('PrtlIntegrationRelative'):
             self.i_left_loc += self.parent.shock_loc
             self.i_right_loc += self.parent.shock_loc
+
+        if self.from_particles():
+            self.LoadFromParticles()
+            return
+
+        self.xsl = self.FigWrap.LoadKey('xsl')/self.c_omp
+        # Load gamma-1 of the spectra
+        self.gamma = self.FigWrap.LoadKey('gamma')
+        self.keyname = 'spectra_data'
+        if self.GetPlotParam('normalize_spectra'):
+            self.keyname +='_normalized_'
+
+        if self.GetPlotParam('rest_frame'):
+            self.keyname +='in_rest_frame'
 
         # A list that will make sure that the data has the same int region
         self.region_args = list([self.e_left_loc, self.e_right_loc, self.i_left_loc, self.i_right_loc])
@@ -253,22 +327,175 @@ class SpectralPanel:
 
             self.parent.DataDict[self.keyname] = self.gamma, self.edist, self.pdist, self.momentum, self.momedist, self.mompdist, self.region_args
 
+    def LoadFromParticles(self):
+        '''Bin the spectra of the shown species from the particles, keeping
+        only those in the zoomed 2D view if asked to.'''
+        self.viewport = None
+        if self.viewport_filtered():
+            self.viewport = self.parent.get_active_viewport()
+            if self.viewport is not None:
+                self.parent.last_phase_viewport = self.viewport
+
+        binned = self.binned_quantity()
+        boost = self.boost()
+        species = self.shown_species()
+        n_bins = max(int(self.GetPlotParam('prtl_bins')), 1)
+        normalize = self.GetPlotParam('normalize_spectra')
+        stride = int(self.parent.MainParamDict['PrtlStride'])
+
+        keyname = 'prtl_spectra_' + binned + '_' + str(n_bins) + '_'
+        keyname += ''.join('ie'[t] for t in species) + '_stride' + str(stride)
+        if normalize:
+            keyname += '_normalized'
+        if boost is not None:
+            keyname += '_boosted_' + str(self.parent.MainParamDict['GammaBoost'])
+        keyname += plot_axes.viewport_key(self.viewport)
+
+        if keyname not in self.parent.DataDict:
+            samples = {prtl_type: self.particle_values(prtl_type, binned, boost)
+                       for prtl_type in species}
+            log = prtl_spectra.is_log(binned)
+            # Momentum and energy spectra share their bins, as the saved ones
+            # do, which the fits rely on. The others are binned per species,
+            # since the ions' and electrons' ranges can be far apart.
+            if binned == 'energy':
+                shared = prtl_spectra.bin_edges(list(samples.values()), n_bins, log)
+            centres, dists, counts = {}, {}, {}
+            for prtl_type in (0, 1):
+                values = samples.get(prtl_type)
+                if binned == 'energy':
+                    edges = shared
+                else:
+                    edges = prtl_spectra.bin_edges([] if values is None else [values], n_bins, log)
+                centres[prtl_type] = prtl_spectra.bin_centres(edges, log)
+                if values is None or len(values) == 0:
+                    # As the saved spectra are when a species is not found
+                    dists[prtl_type] = 1E-200*np.ones(n_bins)
+                    counts[prtl_type] = 0
+                    continue
+                # Unnormalized, a particle stands for the `stride` it was picked from
+                scale = 1.0/len(values) if normalize else float(stride)
+                dists[prtl_type], _ = prtl_spectra.density(values, edges, scale)
+                counts[prtl_type] = len(values)
+            self.parent.DataDict[keyname] = centres, dists, counts
+
+        centres, dists, self.prtl_counts = self.parent.DataDict[keyname]
+        if binned == 'energy':
+            self.gamma = centres[0]
+            self.momentum = np.sqrt((self.gamma+1)**2-1.)
+            self.pdist, self.mompdist = prtl_spectra.energy_spectrum(dists[0], self.gamma)
+            self.edist, self.momedist = prtl_spectra.energy_spectrum(dists[1], self.gamma)
+        else:
+            self.qxp, self.qxe = centres[0], centres[1]
+            # A log-binned spectrum is shown as q dN/dq, so equal areas under
+            # it on a log axis hold equal numbers of particles.
+            log = prtl_spectra.is_log(binned)
+            self.qp = dists[0]*(self.qxp if log else 1.0)
+            self.qe = dists[1]*(self.qxe if log else 1.0)
+
+    def particle_values(self, prtl_type, quantity, boost):
+        '''The `quantity` of each particle of `prtl_type` that is selected.'''
+        # A stride that leaves a single particle hands back a scalar.
+        def load(key):
+            return np.atleast_1d(self.FigWrap.LoadKey(key))
+
+        n_prtls = len(load(self.momentum_keys(prtl_type)[0]))
+
+        def positions(axis):
+            try:
+                coord = load(plot_axes.PRTL_POS_KEYS[prtl_type][axis])
+            except KeyError:
+                return None
+            if coord.ndim != 1 or coord.shape[0] != n_prtls:
+                return None
+            return coord / self.c_omp
+
+        quantities = phase_space.ParticleQuantities(load, positions, prtl_type, boost)
+        values = np.asarray(prtl_spectra.values_of(quantities, quantity), dtype=float)
+        keep = np.isfinite(values)
+        for axis, low, high in (self.viewport or ()):
+            coord = quantities(axis) if axis is not None else None
+            if coord is None:
+                continue
+            keep &= (coord >= low) & (coord <= high)
+        return values[keep]
+
+    def sampling_description(self):
+        '''A sentence saying where the spectra come from.'''
+        if not self.from_particles():
+            return 'Using the spectra saved by Tristan, over the x range set in the Measurements tab.'
+        source = 'No spectra were saved for this time step, so binning the particles. ' \
+            if not self.has_spectra_file() else ''
+        counts = getattr(self, 'prtl_counts', None)
+        if counts:
+            names = ('ions', 'electrons')
+            source += 'Binned ' + ' and '.join(f'{counts[t]:,} {names[t]}' for t in self.shown_species()) + '. '
+        if not self.GetPlotParam('filter_by_viewport'):
+            return source + 'Using every particle in the domain.'
+        viewport = getattr(self, 'viewport', None)
+        if not viewport:
+            return source + 'Using every particle. Zoom a 2D panel to use only the particles it shows.'
+        parts = [f'{axis} ∈ [{low:.4g}, {high:.4g}]' for axis, low, high in viewport if axis is not None]
+        return source + 'Using the particles in the zoomed view: ' + ', '.join(parts)
+
+    def spectrum_data(self):
+        '''The ((x, ion spectrum), (x, electron spectrum)) drawn.'''
+        quantity = self.quantity()
+        if quantity == 'momentum':
+            return (self.momentum, self.mompdist), (self.momentum, self.momedist)
+        if quantity == 'energy':
+            return (self.gamma, self.pdist), (self.gamma, self.edist)
+        return (self.qxp, self.qp), (self.qxe, self.qe)
+
+    def set_limits(self):
+        '''Apply the limits set in the settings window, or fit the spectra shown.'''
+        if self.GetPlotParam('set_xlim'):
+            self.axes.set_xlim(self.GetPlotParam('x_min'), self.GetPlotParam('x_max'))
+        if self.GetPlotParam('set_ylim'):
+            self.axes.set_ylim(10**self.GetPlotParam('y_min'), 10**self.GetPlotParam('y_max'))
+        if self.GetPlotParam('set_xlim') and self.GetPlotParam('set_ylim'):
+            return
+        ions, electrons = self.spectrum_data()
+        shown = [(np.asarray(x, dtype=float), np.asarray(y, dtype=float))
+                 for (x, y), param in ((ions, 'show_ions'), (electrons, 'show_electrons'))
+                 if self.GetPlotParam(param)]
+        # The 1E-200 that stands in for a missing species is not data.
+        found = [np.isfinite(y) & (y > 1E-150) for x, y in shown]
+        if not any(np.any(f) for f in found):
+            return
+        if not self.GetPlotParam('set_xlim'):
+            xs = np.concatenate([x[f] for (x, y), f in zip(shown, found)])
+            low, high = xs.min(), xs.max()
+            if self.axes.get_xscale() == 'log':
+                self.axes.set_xlim(low/1.2, high*1.2)
+            else:
+                pad = 0.02*(high - low) if high > low else 0.5
+                self.axes.set_xlim(low - pad, high + pad)
+        if not self.GetPlotParam('set_ylim'):
+            ys = np.concatenate([y[f] for (x, y), f in zip(shown, found)])
+            high = ys.max()*2
+            self.axes.set_ylim(max(ys.min()/2, high*1E-8), high)
+
     def draw(self):
         self.RegionFlag = True
         # Set the tick color
-        tick_color = 'black'
+        tick_color = theme.fg()
         # Create a gridspec to handle spacing better
-        self.gs = gridspec.GridSpecFromSubplotSpec(100,100, subplot_spec = self.parent.gs0[self.FigWrap.pos])#, bottom=0.2,left=0.1,right=0.95, top = 0.95)
+        self.gs = gridspec.GridSpecFromSubplotSpec(100,100, subplot_spec = self.parent.CellSpec(self.FigWrap.pos))#, bottom=0.2,left=0.1,right=0.95, top = 0.95)
 
         self.axes = self.figure.add_subplot(self.gs[self.parent.axes_extent[0]:self.parent.axes_extent[1], self.parent.axes_extent[2]:self.parent.axes_extent[3]])
 
-        self.ion_spect = self.axes.plot(self.momentum, self.mompdist, color = self.parent.ion_color)
+        quantity = self.quantity()
+        # The fits and markers below are placeholders refresh fills in.
+        (x, ion_dist), (xe, electron_dist) = self.spectrum_data()
+
+        self.ion_spect = self.axes.plot(x, ion_dist, color = self.parent.ion_color)
         if not self.GetPlotParam('show_ions'):
             self.ion_spect[0].set_visible(False)
-        self.boostedIonSpect = self.axes.plot(self.momentum*self.massRatio, self.mompdist*self.massRatio, color = self.parent.ion_color, ls='-.')
+        self.boostedIonSpect = self.axes.plot(x, ion_dist, color = self.parent.ion_color, ls='-.')
         if not self.GetPlotParam('BoostedIons'):
             self.boostedIonSpect[0].set_visible(False)
-        self.ion_temp = self.axes.plot(self.momentum, self.mompdist,
+        self.ion_temp = self.axes.plot(x, ion_dist,
                                        color = self.parent.ion_fit_color,
                                        linestyle = '--', linewidth = 1.5) # a placeholder
 
@@ -277,18 +504,18 @@ class SpectralPanel:
             self.ion_temp[0].set_visible(False)
 
          # a placeholder
-        self.PLP = self.axes.plot(self.momentum, self.mompdist,
+        self.PLP = self.axes.plot(x, ion_dist,
                                         color = self.parent.ion_fit_color,
                                         linestyle = ':', linewidth = 1.5)
         self.PLP[0].set_visible(False)
 
 
-        self.electron_spect = self.axes.plot(self.momentum, self.momedist, color = self.parent.electron_color)
+        self.electron_spect = self.axes.plot(xe, electron_dist, color = self.parent.electron_color)
         if not self.GetPlotParam('show_electrons'):
             self.electron_spect[0].set_visible(False)
 
         # a placeholder
-        self.electron_temp =  self.axes.plot(self.momentum, self.momedist,
+        self.electron_temp =  self.axes.plot(xe, electron_dist,
                                             color = self.parent.electron_fit_color,
                                             linestyle = '--', linewidth = 1.5)
         if not self.GetPlotParam('SetTe'):
@@ -307,32 +534,20 @@ class SpectralPanel:
         if not self.GetPlotParam('MeasureEpsP'):
             self.ion_Einj.set_visible(False)
 
-        self.PLE = self.axes.plot(self.momentum, self.momedist,
+        self.PLE = self.axes.plot(xe, electron_dist,
                                   color = self.parent.electron_fit_color,
                                   linestyle = ':', linewidth = 1.5)
         self.PLE[0].set_visible(False)
 
-        self.axes.set_xscale("log")
+        self.set_axes_for(quantity)
         self.axes.set_yscale("log")
 
         if int(matplotlib.__version__[0]) < 2:
             self.axes.set_axis_bgcolor(self.GetPlotParam('face_color'))
         else:
-            self.axes.set_facecolor(self.GetPlotParam('face_color'))
-
-        if self.GetPlotParam('set_xlim'):
-            self.axes.set_xlim(self.GetPlotParam('x_min'), self.GetPlotParam('x_max'))
-        if self.GetPlotParam('set_ylim'):
-            self.axes.set_ylim(10**self.GetPlotParam('y_min'), 10**self.GetPlotParam('y_max'))
+            self.axes.set_facecolor(theme.axes_face(self.GetPlotParam('face_color')))
 
         self.axes.tick_params(labelsize = self.parent.MainParamDict['NumFontSize'], color=tick_color)
-
-        if self.GetPlotParam('spectral_type') == 0:
-            self.axes.set_xlabel(r'$\gamma\beta$', labelpad = self.parent.MainParamDict['xLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
-            self.axes.set_ylabel(r'$p^4f(p)$', labelpad = self.parent.MainParamDict['yLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
-        else:
-            self.axes.set_xlabel(r'$\gamma-1$', labelpad = -2, color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
-            self.axes.set_ylabel(r'$E(dn/dE)/n$', labelpad = 0, color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
 
         self.refresh()
 
@@ -349,18 +564,25 @@ class SpectralPanel:
         #
         ############
 
-        if self.GetPlotParam('MeasureEpsP'):
+        quantity = self.quantity()
+        if quantity != getattr(self, 'drawn_quantity', quantity):
+            # A step with no spectra saved can show a quantity the saved
+            # spectra of the step drawn before could not.
+            self.set_axes_for(quantity)
+        self.PowerlawPworked = False
+        self.PowerlawEworked = False
+        if self.GetPlotParam('MeasureEpsP') and quantity in prtl_spectra.FILE_QUANTITIES:
             eps_p = self.measure_eps(self.pdist, self.GetPlotParam('GammaIonInjection'), 'proton')
             self.eps_pVar.set('%.6f' % eps_p)
         else:
             self.eps_pVar.set('N/A')
 
-        if self.GetPlotParam('MeasureEpsE'):
+        if self.GetPlotParam('MeasureEpsE') and quantity in prtl_spectra.FILE_QUANTITIES:
             eps_e = self.measure_eps(self.edist, self.GetPlotParam('GammaElectronInjection'), 'electron')
             self.eps_eVar.set('%.6f' % eps_e)
         else:
             self.eps_eVar.set('N/A')
-        if self.GetPlotParam('spectral_type') == 0: #Show the momentum dist
+        if quantity == 'momentum': #Show the momentum dist
             if self.GetPlotParam('show_ions'):
                 self.ion_spect[0].set_data(self.momentum, self.mompdist)
                 if self.GetPlotParam('BoostedIons'):
@@ -468,9 +690,6 @@ class SpectralPanel:
                             self.PLE[0].set_data(self.momentum, np.exp(self.eintercept)*self.momentum**self.eslope)
                             self.PLE[0].set_visible(True)
 
-            self.axes.set_xlim(self.GetPlotParam('x_min'), self.GetPlotParam('x_max'))
-            self.axes.set_ylim(10**self.GetPlotParam('y_min'), 10**self.GetPlotParam('y_max'))
-
 
         #####
         #
@@ -479,7 +698,7 @@ class SpectralPanel:
         #####
 
 
-        if self.GetPlotParam('spectral_type') == 1: #Show the energy dist
+        if quantity == 'energy': #Show the energy dist
             if self.GetPlotParam('show_electrons'):
                 self.electron_spect[0].set_data(self.gamma, self.edist)
                 if self.GetPlotParam('MeasureEpsE'):
@@ -583,11 +802,37 @@ class SpectralPanel:
                             self.PLP[0].set_data(self.gamma, np.exp(self.pintercept)*self.gamma**self.pslope)
                             self.PLP[0].set_visible(True)
 
-                self.axes.set_xlim(self.GetPlotParam('x_min'), self.GetPlotParam('x_max'))
-                self.axes.set_ylim(10**self.GetPlotParam('y_min'), 10**self.GetPlotParam('y_max'))
+        if quantity not in prtl_spectra.FILE_QUANTITIES:
+            self.refresh_distribution()
+
+        self.set_limits()
+        if self.settings_window is not None:
+            self.settings_window.UpdateSampling()
 
         if self.GetPlotParam('show_legend'):
             self.MakeLegend()
+
+    def set_axes_for(self, quantity):
+        '''The scale and labels of the axes showing a spectrum of `quantity`.'''
+        self.drawn_quantity = quantity
+        self.axes.set_xscale("log" if prtl_spectra.is_log(quantity) else "linear")
+        boosted = self.from_particles() and self.boost() is not None
+        xlabel, ylabel = prtl_spectra.axis_labels(quantity, boosted)
+        if quantity == 'energy':
+            xpad, ypad = -2, 0
+        else:
+            xpad, ypad = self.parent.MainParamDict['xLabelPad'], self.parent.MainParamDict['yLabelPad']
+        self.axes.set_xlabel(xlabel, labelpad = xpad, color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
+        self.axes.set_ylabel(ylabel, labelpad = ypad, color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
+
+    def refresh_distribution(self):
+        '''Show the distribution of a quantity other than momentum or energy,
+        which has no fits or measurements.'''
+        for line in (self.ion_temp[0], self.electron_temp[0], self.PLP[0], self.PLE[0],
+                     self.boostedIonSpect[0], self.ion_Einj, self.electron_Einj):
+            line.set_visible(False)
+        self.ion_spect[0].set_data(self.qxp, self.qp)
+        self.electron_spect[0].set_data(self.qxe, self.qe)
 
     def measure_eps(self, energy_dist, e_inj, prtl_type):
         injloc=self.gamma.searchsorted(e_inj)
@@ -663,11 +908,12 @@ class SpectralPanel:
             pass
 
 
-        if self.GetPlotParam('show_electrons') and self.GetPlotParam('SetTe'):
+        fits = self.quantity() in prtl_spectra.FILE_QUANTITIES
+        if self.GetPlotParam('show_electrons') and self.GetPlotParam('SetTe') and fits:
             Tlegend_handles.append(self.electron_temp[0])
             tmpstr = '%.3f' % self.delgame0
             Tlegend_labels.append(r'$T_e\ = $' +  ' ' + tmpstr + ' ' + r'$m_e c^2$')
-        if self.GetPlotParam('show_ions') and self.GetPlotParam('SetTi'):
+        if self.GetPlotParam('show_ions') and self.GetPlotParam('SetTi') and fits:
             Tlegend_handles.append(self.ion_temp[0])
             tmpcon =self.GetPlotParam('DelGami')*self.FigWrap.LoadKey('mi')/self.FigWrap.LoadKey('me')
             tmpstr = '%.3f' % tmpcon
@@ -679,7 +925,7 @@ class SpectralPanel:
         legend_labels = []
         if self.GetPlotParam('show_electrons') and self.PowerlawEworked:
             legend_handles.append(self.PLE[0])
-            if self.GetPlotParam('spectral_type') == 0:
+            if self.quantity() == 'momentum':
                 tmpnum = 4.0-self.eslope
                 tmpstr = '%.1f' % tmpnum
             else:
@@ -688,7 +934,7 @@ class SpectralPanel:
             legend_labels.append(r'$\delta_e\ = $' +  ' ' + tmpstr)
         if self.GetPlotParam('show_ions') and self.PowerlawPworked:
             legend_handles.append(self.PLP[0])
-            if self.GetPlotParam('spectral_type') == 0:
+            if self.quantity() == 'momentum':
                 tmpnum = 4.0 - self.pslope
                 tmpstr = '%.1f' % tmpnum
             else:
@@ -770,19 +1016,40 @@ class SpectraSettings(Tk.Toplevel):
         cmapChooser.grid(row =0, column = 1, sticky = Tk.W + Tk.E)
 
 
-        # the Radiobox Control to choose the Field Type
-        self.SpectList = ['Momentum', 'Energy']
-        self.SpectTypeVar  = Tk.IntVar()
-        self.SpectTypeVar.set(self.parent.GetPlotParam('spectral_type'))
+        # Where the spectra come from: the saved spectra or the particles
+        ttk.Label(frm, text='Spectra from:').grid(row = 1, column = 0, sticky = Tk.W)
+        source = ttk.Frame(frm)
+        source.grid(row = 1, column = 1, columnspan = 2, sticky = Tk.W)
+        self.SourceVar = Tk.IntVar()
+        self.SourceVar.set(int(self.parent.from_particles()))
+        self.FileSourceButton = ttk.Radiobutton(source, text = 'saved spectra', variable = self.SourceVar,
+                                                value = 0, command = self.SourceChanged)
+        self.FileSourceButton.pack(side = Tk.LEFT, padx = (0, 8))
+        ttk.Radiobutton(source, text = 'particles', variable = self.SourceVar,
+                        value = 1, command = self.SourceChanged).pack(side = Tk.LEFT)
 
-        ttk.Label(frm, text='Choose Spectrum Type:').grid(row = 2, sticky = Tk.W)
+        # The quantity the spectrum is taken of
+        ttk.Label(frm, text='Spectrum of:').grid(row = 2, column = 0, sticky = Tk.W)
+        self.QuantityVar = Tk.StringVar(self, prtl_spectra.DISPLAY_NAMES[self.parent.quantity()])
+        self.QuantityChooser = ttk.Combobox(frm, textvariable = self.QuantityVar,
+                                            values = self.QuantityChoices(), state = 'readonly', width = 14)
+        self.QuantityChooser.grid(row = 2, column = 1, sticky = Tk.W)
+        self.QuantityChooser.bind('<<ComboboxSelected>>', self.QuantityChanged)
 
-        for i in range(len(self.SpectList)):
-            ttk.Radiobutton(frm,
-                text=self.SpectList[i],
-                variable=self.SpectTypeVar,
-                command = self.RadioSpect,
-                value=i).grid(row = 3+i, sticky =Tk.W)
+        ttk.Label(frm, text='Bins:').grid(row = 3, column = 0, sticky = Tk.W)
+        self.BinsVar = Tk.StringVar(self, str(self.parent.GetPlotParam('prtl_bins')))
+        self.BinsEntry = ttk.Entry(frm, textvariable = self.BinsVar, width = 7)
+        self.BinsEntry.grid(row = 3, column = 1, sticky = Tk.W)
+
+        # Which particles are binned
+        self.FilterVPVar = Tk.IntVar()
+        self.FilterVPVar.set(self.parent.GetPlotParam('filter_by_viewport'))
+        self.FilterVPButton = ttk.Checkbutton(frm, text = 'Only the particles in the zoomed 2D view',
+                                              variable = self.FilterVPVar,
+                                              command = lambda: self.parent.SetPlotParam('filter_by_viewport', self.FilterVPVar.get()))
+        self.FilterVPButton.grid(row = 9, column = 0, columnspan = 6, sticky = Tk.W)
+        self.SamplingLabel = ttk.Label(frm, foreground = 'gray30', wraplength = 420, justify = Tk.LEFT)
+        self.SamplingLabel.grid(row = 10, column = 0, columnspan = 6, sticky = Tk.W)
 
 
         # show ions
@@ -812,11 +1079,11 @@ class SpectraSettings(Tk.Toplevel):
         # show in rest frame
         self.RestVar = Tk.IntVar()
         self.RestVar.set(self.parent.GetPlotParam('rest_frame'))
-        cb = ttk.Checkbutton(frm, text = "Show in rest frame",
+        self.RestButton = ttk.Checkbutton(frm, text = "Show in rest frame",
                         variable = self.RestVar,
                         command = lambda:
                         self.parent.SetPlotParam('rest_frame', self.RestVar.get()))
-        cb.grid(row = 7, column = 0, sticky = Tk.W)
+        self.RestButton.grid(row = 7, column = 0, sticky = Tk.W)
 
         # show in rest frame
         self.BoostVar = Tk.IntVar()
@@ -1040,6 +1307,8 @@ class SpectraSettings(Tk.Toplevel):
         ttk.Entry(frm2, textvariable=self.EinjEVar, width = 7).grid(row = 13, column = 1, sticky = Tk.N)
         ttk.Entry(frm2, textvariable=self.parent.eps_eVar, width = 7, state = 'readonly').grid(row = 13, column =2, sticky = Tk.N)
 
+        self.UpdateSourceControls()
+
     def TeScaleHandler(self, e):
         # if changing the scale will change the value of the parameter, do so
         if np.abs(float(self.eTempNormVar.get()) - self.sliderTe.get()) > 1E-4:
@@ -1091,31 +1360,96 @@ class SpectraSettings(Tk.Toplevel):
         else:
             self.parent.SetPlotParam('normalize_spectra', self.NormalizeVar.get())
 
-    def RadioSpect(self):
-        if self.SpectTypeVar.get() == self.parent.GetPlotParam('spectral_type'):
+    def QuantityChoices(self):
+        '''The names of the quantities a spectrum can be taken of from the
+        current source; the saved spectra only hold momentum and energy.'''
+        quantities = prtl_spectra.QUANTITIES if self.parent.from_particles() else prtl_spectra.FILE_QUANTITIES
+        return [prtl_spectra.DISPLAY_NAMES[q] for q in quantities]
+
+    def UpdateSourceControls(self):
+        '''Enable the controls that apply to the current source.'''
+        from_particles = self.parent.from_particles()
+        self.SourceVar.set(int(from_particles))
+        self.FileSourceButton.config(state = Tk.NORMAL if self.parent.has_spectra_file() else Tk.DISABLED)
+        self.QuantityChooser.config(values = self.QuantityChoices())
+        self.QuantityVar.set(prtl_spectra.DISPLAY_NAMES[self.parent.quantity()])
+        particles_only = Tk.NORMAL if from_particles else Tk.DISABLED
+        self.BinsEntry.config(state = particles_only)
+        self.FilterVPButton.config(state = particles_only)
+        # The rest-frame spectra are ones Tristan saved.
+        self.RestButton.config(state = Tk.DISABLED if from_particles else Tk.NORMAL)
+        self.UpdateSampling()
+
+    def UpdateSampling(self):
+        '''Say where the spectra come from.'''
+        try:
+            self.SamplingLabel.config(text = self.parent.sampling_description())
+        except Tk.TclError:
+            # The window is already gone.
             pass
+
+    def SourceChanged(self):
+        if self.SourceVar.get() == int(self.parent.from_particles()):
+            return
+        old = self.parent.quantity()
+        self.parent.SetPlotParam('spect_source', self.SourceVar.get(), update_plot = False)
+        # The saved spectra only hold momentum and energy, so the quantity
+        # may have changed with the source.
+        if self.parent.quantity() != old:
+            self.SetLimitsFor(self.parent.quantity())
+        # Phase plots mark the x range of the saved spectra only.
+        self.parent.SetPlotParam('spect_source', self.SourceVar.get(), NeedsRedraw = True)
+        self.UpdateSourceControls()
+
+    def QuantityChanged(self, *args):
+        by_name = {name: q for q, name in prtl_spectra.DISPLAY_NAMES.items()}
+        quantity = by_name[self.QuantityVar.get()]
+        if quantity == self.parent.quantity():
+            return
+        self.parent.SetPlotParam('spect_quantity', quantity, update_plot = False)
+        if quantity in prtl_spectra.FILE_QUANTITIES:
+            self.parent.SetPlotParam('spectral_type', prtl_spectra.FILE_QUANTITIES.index(quantity), update_plot = False)
+        self.SetLimitsFor(quantity)
+        self.parent.SetPlotParam('spect_quantity', quantity, NeedsRedraw = True)
+        self.UpdateSampling()
+
+    def SetLimitsFor(self, quantity):
+        '''Limits that suit `quantity`: the usual ones for momentum and energy,
+        and fitted to the spectrum for the others, whose ranges vary.'''
+        defaults = {'momentum': (0.05, 200), 'energy': (0.0005, 100)}
+        if quantity in defaults:
+            self.parent.SetPlotParam('x_min', defaults[quantity][0], update_plot = False)
+            self.parent.SetPlotParam('x_max', defaults[quantity][1], update_plot = False)
+            self.parent.SetPlotParam('set_xlim', True, update_plot = False)
+            self.parent.SetPlotParam('set_ylim', True, update_plot = False)
         else:
-            if self.SpectTypeVar.get() == 1:
-                self.parent.axes.set_xlabel(r'$\gamma-1$', size = self.parent.parent.MainParamDict['AxLabelSize'])
-                self.parent.axes.set_ylabel(r'$E(dn/dE)/n$', size = self.parent.parent.MainParamDict['AxLabelSize'])
-                self.parent.SetPlotParam('x_min', 0.0005, update_plot = False)
-                self.parent.SetPlotParam('x_max', 100, update_plot = False)
+            self.parent.SetPlotParam('set_xlim', False, update_plot = False)
+            self.parent.SetPlotParam('set_ylim', False, update_plot = False)
+        # The traces compare with the params, so these do not renew the plot.
+        self.xmin.set(str(self.parent.GetPlotParam('x_min')))
+        self.xmax.set(str(self.parent.GetPlotParam('x_max')))
+        self.xLimVar.set(self.parent.GetPlotParam('set_xlim'))
+        self.yLimVar.set(self.parent.GetPlotParam('set_ylim'))
 
-            else:
-                self.parent.axes.set_xlabel(r'$\gamma\beta$', size = self.parent.parent.MainParamDict['AxLabelSize'])
-                self.parent.axes.set_ylabel(r'$p^4f(p)$', size = self.parent.parent.MainParamDict['AxLabelSize'])
-                self.parent.SetPlotParam('x_min', 0.05, update_plot = False)
-                self.parent.SetPlotParam('x_max', 200, update_plot = False)
-
-            self.xmin.set(str(self.parent.GetPlotParam('x_min')))
-            self.xmax.set(str(self.parent.GetPlotParam('x_max')))
-            self.parent.SetPlotParam('spectral_type', self.SpectTypeVar.get())
-
+    def BinsCallback(self):
+        try:
+            bins = int(float(self.BinsVar.get()))
+        except ValueError:
+            bins = 0
+        if bins < 1:
+            self.BinsVar.set(str(self.parent.GetPlotParam('prtl_bins')))
+            return False
+        self.BinsVar.set(str(bins))
+        if bins == self.parent.GetPlotParam('prtl_bins'):
+            return False
+        self.parent.SetPlotParam('prtl_bins', bins, update_plot = False)
+        return self.parent.from_particles()
 
     def TxtEnter(self, e):
         to_reload = False
         to_reload += self.FieldsCallback()
         to_reload += self.MeasuresCallback()
+        to_reload += self.BinsCallback()
         if to_reload:
             self.parent.SetPlotParam('x_min', self.parent.GetPlotParam('x_min'))
     def eps_pFitChanged(self, *args):

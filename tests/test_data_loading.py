@@ -242,3 +242,38 @@ def test_particle_data_stays_an_array():
     file_path = repo_root / 'tests' / 'data' / 'tristan_v1' / 'prtl.tot.041'
     result = data_loading.load_dataset(file_path, 'ui', slice(None, None, 5))
     assert isinstance(result, np.ndarray) and result.shape == (1,)
+
+def _with_photons(tmp_path):
+    '''A copy of the v2 fixture with a fifth, massless and neutral species.'''
+    import shutil
+    data_dir = repo_root / 'tests' / 'data' / 'tristan_v2' / 'single_directory'
+    for name in ('flds.tot.00070', 'params.00070'):
+        shutil.copy(data_dir / name, tmp_path / name)
+    with h5py.File(tmp_path / 'params.00070', 'a') as params:
+        params['particles:nspec'][0] = 5
+        params['particles:m5'] = np.array([0.0])
+        params['particles:ch5'] = np.array([0.0])
+    with h5py.File(tmp_path / 'flds.tot.00070', 'a') as flds:
+        flds['dens5'] = np.full((1,5,10), 7.0, dtype=np.float32)
+    return tmp_path / 'flds.tot.00070'
+
+def test_single_species_density():
+    '''dens_sp# is one species' number density: dens# over its mass.'''
+    flds = repo_root / 'tests' / 'data' / 'tristan_v2' / 'single_directory' / 'flds.tot.00070'
+    for species, expected in ((1, 3), (2, 4), (3, 5), (4, 6)):
+        assert np.array_equiv(data_loading.load_dataset(flds, f'dens_sp{species}'), expected)
+    with pytest.raises(KeyError):
+        data_loading.load_dataset(flds, 'dens_sp9')
+
+def test_massless_species_density(tmp_path):
+    '''A massless species' dens# is already a number density, and it is left out of
+    the plasma density sums instead of making them infinite.'''
+    flds = _with_photons(tmp_path)
+    assert np.array_equiv(data_loading.load_dataset(flds, 'dens_sp5'), 7)
+    assert np.array_equiv(data_loading.load_dataset(flds, 'dens'), 18)
+    assert np.array_equiv(data_loading.load_dataset(flds, 'densi'), 10)
+
+def test_species_list(tmp_path):
+    assert data_loading.species_list(_with_photons(tmp_path)) == [
+        (1, 1.0, -1.0), (2, 1.0, 1.0), (3, 1.0, -1.0), (4, 1.0, 1.0), (5, 0.0, 0.0)]
+    assert data_loading.species_list(repo_root / 'tests' / 'data' / 'tristan_v1' / 'flds.tot.041') == []

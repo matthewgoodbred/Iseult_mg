@@ -34,10 +34,14 @@ from total_energy_plots import TotEnergyPanel
 from moments import MomentsPanel
 from balance_panels import OhmsLawPanel, PressureBalancePanel
 import plot_axes
+import theme
+import colorbar_layout
 import phase_space
 from view_state import view_limits, view_from_limits
 import movie_writer
 import preset_views
+from panel_layout import PanelLayout
+from arrange_mode import ArrangeOverlay
 from functools import partial
 import subprocess, yaml
 import pathlib
@@ -46,8 +50,8 @@ import pathlib
 import qt_compat as Tk
 from qt_compat import ttk, filedialog, messagebox, simpledialog
 
-matplotlib.rcParams['mathtext.fontset'] = 'stix'
-matplotlib.rcParams['font.family'] = 'STIXGeneral'
+# Fonts, tick style and colours; see theme.py
+theme.apply_mpl(theme.saved_theme())
 matplotlib.rcParams['image.resample'] = False
 matplotlib.rcParams['image.origin'] = 'upper'
 # Iseult never titles its axes. Giving titles a fixed height stops matplotlib
@@ -99,6 +103,29 @@ class MyCustomToolbar(NavigationToolbar2QT):
         self.app = app
         self.setMovable(False)
         self.setIconSize(QtCore.QSize(20, 20))
+        self.restyle()
+
+    def _icon(self, name):
+        '''matplotlib's icon `name`, recoloured to the theme's text colour.
+        The icons are black on transparent; filling them keeps their edges
+        smooth, unlike matplotlib's own recolouring for dark themes.'''
+        pm = NavigationToolbar2QT._icon(self, name).pixmap(QtCore.QSize(64, 64))
+        tinted = QtGui.QPixmap(pm.size())
+        tinted.setDevicePixelRatio(pm.devicePixelRatio())
+        tinted.fill(Qt.transparent)
+        painter = QtGui.QPainter(tinted)
+        painter.drawPixmap(0, 0, pm)
+        painter.setCompositionMode(QtGui.QPainter.CompositionMode_SourceIn)
+        painter.fillRect(tinted.rect(), QtGui.QColor(theme.color('text')))
+        painter.end()
+        return QtGui.QIcon(tinted)
+
+    def restyle(self):
+        '''Redraw the icons in the current theme's colours.'''
+        for text, tooltip, image_file, callback in self.toolitems:
+            action = self._actions.get(callback)
+            if action is not None and image_file is not None:
+                action.setIcon(self._icon(image_file + '.png'))
 
     def home(self, *args, **kwargs):
         NavigationToolbar2QT.home(self, *args, **kwargs)
@@ -159,6 +186,12 @@ class SubPlotWrapper:
         # missing or left over from a cleared figure, so the rest of Iseult has
         # to leave it alone until it is successfully drawn again.
         self.draw_failed = False
+        # Why this panel could not load its data at the current time step,
+        # e.g. from a damaged output file, or None if it could.
+        self.load_error = None
+        # Whether the error shown in the panel is a load_error, so that it is
+        # drawn again once a step loads.
+        self.failed_on_load = False
         #
     def GetKeys(self):
         ''' A function that returns a list of all of the keys required to plot
@@ -178,6 +211,30 @@ class SubPlotWrapper:
         then perform all the necessary calculations to calculate the quantity
         of interest.'''
         self.graph.LoadData()
+
+    def LoadDataSafely(self):
+        '''Load this panel's data, keeping a failure inside it.
+
+        One bad output file (e.g. a particle file written only in part) would
+        otherwise take the whole of Iseult down before anything is drawn. The
+        panel instead records why, and shows it in its cell when it is drawn
+        or refreshed. Returns whether the data loaded.'''
+        self.load_error = None
+        try:
+            self.LoadData()
+        except Exception:
+            print(f'{self.chartType} failed to load its data:\n' + traceback.format_exc(), file = sys.stderr)
+            self.load_error = traceback.format_exc().strip().split('\n')[-1]
+        return self.load_error is None
+
+    def ShowLoadError(self):
+        self.draw_failed = True
+        self.failed_on_load = True
+        try:
+            self.ShowPanelError(f'{self.chartType} could not load its data\n\n{self.load_error}\n\nSee the terminal for the traceback.')
+        except Exception:
+            print('Could not show the error in the panel itself:\n' + traceback.format_exc(), file = sys.stderr)
+
     def ChangeGraph(self, str_arg):
         '''ChangeGraph changes the plotted graph to the one given by str_arg.
         str_arg must be a key in self.PlotTypeDict'''
@@ -293,6 +350,10 @@ class SubPlotWrapper:
         panel itself and the rest of the figure is drawn as usual. Returns
         whether the panel drew.'''
         self.draw_failed = False
+        self.failed_on_load = False
+        if self.load_error is not None:
+            self.ShowLoadError()
+            return False
         try:
             self.DrawGraph()
         except Exception:
@@ -312,6 +373,10 @@ class SubPlotWrapper:
         A panel that did not draw has nothing to refresh, and one that raises
         while refreshing is left showing why rather than being allowed to take
         the other panels down with it. Returns whether the panel refreshed.'''
+        if self.load_error is not None:
+            if not self.draw_failed:
+                self.ShowLoadError()
+            return False
         if self.draw_failed:
             return False
         try:
@@ -350,7 +415,7 @@ class SubPlotWrapper:
             axes = getattr(self.graph, attr, None)
             if axes is not None and axes in figure.axes:
                 axes.remove()
-        axes = figure.add_subplot(self.parent.gs0[self.pos])
+        axes = figure.add_subplot(self.parent.CellSpec(self.pos))
         axes.set_xticks([])
         axes.set_yticks([])
         axes.text(0.5, 0.5, message,
@@ -508,22 +573,21 @@ class PlaybackBar(QtWidgets.QToolBar):
         self.setMovable(False)
         self.setIconSize(QtCore.QSize(20, 20))
         self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        style = self.style()
 
         # This param should be the time-step of the simulation
         self.param = param
 
-        self.skipLB = self.addAction(style.standardIcon(QtWidgets.QStyle.SP_MediaSeekBackward), '')
+        self.skipLB = self.addAction(theme.icon('back'), '')
         self.skipLB.setToolTip('Step back (Left arrow)')
         self.skipLB.triggered.connect(self.SkipLeft)
 
-        self._play_icon = style.standardIcon(QtWidgets.QStyle.SP_MediaPlay)
-        self._pause_icon = style.standardIcon(QtWidgets.QStyle.SP_MediaPause)
+        self._play_icon = theme.icon('play')
+        self._pause_icon = theme.icon('pause')
         self.playB = self.addAction(self._play_icon, 'Play')
         self.playB.setToolTip('Play / pause (Space)')
         self.playB.triggered.connect(self.PlayHandler)
 
-        self.skipRB = self.addAction(style.standardIcon(QtWidgets.QStyle.SP_MediaSeekForward), '')
+        self.skipRB = self.addAction(theme.icon('forward'), '')
         self.skipRB.setToolTip('Step forward (Right arrow)')
         self.skipRB.triggered.connect(self.SkipRight)
 
@@ -556,24 +620,25 @@ class PlaybackBar(QtWidgets.QToolBar):
         self._show_max()
 
         self.addSeparator()
-        self.LoopB = QtWidgets.QCheckBox('Loop')
+        self.LoopB = self.addAction(theme.icon('loop'), 'Loop')
+        self.LoopB.setCheckable(True)
+        self.LoopB.setToolTip('Start again from the first step at the end')
         self.LoopB.setChecked(bool(self.app.MainParamDict['LoopPlayback']))
         self.LoopB.toggled.connect(self.LoopChanged)
-        self.addWidget(self.LoopB)
-        self.RecB = QtWidgets.QCheckBox('Record')
+        self.RecB = self.addAction(theme.icon('record'), 'Record')
+        self.RecB.setCheckable(True)
         self.RecB.setToolTip('Save a PNG of every time step drawn')
         self.RecB.setChecked(bool(self.app.MainParamDict['Recording']))
         self.RecB.toggled.connect(self.RecChanged)
-        self.addWidget(self.RecB)
 
         self.addSeparator()
         self.MeasuresB = self.addAction('FFT')
         self.MeasuresB.setToolTip('FFT measurement region')
         self.MeasuresB.triggered.connect(self.OpenMeasures)
-        self.SettingsB = self.addAction('Settings')
+        self.SettingsB = self.addAction(theme.icon('settings'), 'Settings')
         self.SettingsB.setToolTip('General settings (S)')
         self.SettingsB.triggered.connect(self.app.OpenSettings)
-        reload_action = self.addAction(style.standardIcon(QtWidgets.QStyle.SP_BrowserReload), 'Reload')
+        reload_action = self.reloadB = self.addAction(theme.icon('reload'), 'Reload')
         reload_action.setToolTip('Look for new output files (R)')
         reload_action.triggered.connect(self.OnReload)
         refresh_action = self.addAction('Refresh')
@@ -587,6 +652,17 @@ class PlaybackBar(QtWidgets.QToolBar):
 
         #attach the parameter to the Playbackbar
         self.param.attach(self)
+
+    def restyle(self):
+        '''Redraw the icons in the current theme's colours.'''
+        self._play_icon = theme.icon('play')
+        self._pause_icon = theme.icon('pause')
+        self.playB.setIcon(self._pause_icon if self.playPressed else self._play_icon)
+        self.skipLB.setIcon(theme.icon('back'))
+        self.skipRB.setIcon(theme.icon('forward'))
+        self.reloadB.setIcon(theme.icon('reload'))
+        self.LoopB.setIcon(theme.icon('loop'))
+        self.SettingsB.setIcon(theme.icon('settings'))
 
     ####
     #
@@ -1065,31 +1141,123 @@ class SettingsFrame(Tk.Toplevel):
         self.parent = parent
         frm = ttk.Frame(self)
         frm.pack(fill=Tk.BOTH, expand=True)
+        frm.columnconfigure(0, weight=1)
+
+        def section(title, row):
+            box = ttk.LabelFrame(frm, text=title, padding=(8, 2, 8, 4))
+            box.grid(row=row, column=0, sticky=Tk.EW)
+            return box
+
+        def tip(widget, text):
+            widget.qw.setToolTip(text)
+            return widget
+
+        ####
+        # Playback
+        ####
+        play = section('Playback', 0)
+        play.columnconfigure(1, weight=1)
 
         # Make an entry to change the skip size
         self.skipSize = Tk.StringVar(self)
         self.skipSize.set(self.parent.MainParamDict['SkipSize']) # default value
         self.skipSize.trace('w', self.SkipSizeChanged)
-        ttk.Label(frm, text="Skip Size:").grid(row=0)
-        self.skipEnter = ttk.Entry(frm, textvariable=self.skipSize, width = 6)
+        ttk.Label(play, text="Skip size").grid(row=0, column=0, sticky=Tk.W)
+        self.skipEnter = ttk.Entry(play, textvariable=self.skipSize, width = 6)
         self.skipEnter.grid(row =0, column = 1, sticky = Tk.W + Tk.E)
+        tip(self.skipEnter, 'How many output files each step of playback moves on')
 
         # Make an button to change the wait time
         self.waitTime = Tk.StringVar(self)
         self.waitTime.set(self.parent.MainParamDict['WaitTime']) # default value
         self.waitTime.trace('w', self.WaitTimeChanged)
-        ttk.Label(frm, text="Playback Wait Time:").grid(row=1)
-        self.waitEnter = ttk.Entry(frm, textvariable=self.waitTime, width = 6)
+        ttk.Label(play, text="Wait between frames [s]").grid(row=1, column=0, sticky=Tk.W)
+        self.waitEnter = ttk.Entry(play, textvariable=self.waitTime, width = 6)
         self.waitEnter.grid(row =1, column = 1, sticky = Tk.W + Tk.E)
+
+        self.PrtlStrideVar = Tk.StringVar()
+        self.PrtlStrideVar.set(str(self.parent.MainParamDict['PrtlStride']))
+        stride = ttk.Entry(play, textvariable = self.PrtlStrideVar, width =6)
+        stride.grid(row =2, column =1, sticky = Tk.W +Tk.E)
+        ttk.Label(play, text='Particle stride').grid(row= 2,column =0, sticky=Tk.W)
+        tip(stride, 'Plot every n-th particle: larger is faster, smaller shows more')
+
+        ####
+        # Layout
+        ####
+        lay = section('Layout', 1)
+        lay.columnconfigure(1, weight=1)
+
+        # Make an entry to change the number of columns
+        self.columnNum = Tk.StringVar(self)
+        self.columnNum.set(self.parent.MainParamDict['NumOfCols']) # default value
+        self.columnNum.trace('w', self.ColumnNumChanged)
+        ttk.Label(lay, text="Columns").grid(row=0, column=0, sticky=Tk.W)
+        self.ColumnSpin = ttk.Spinbox(lay,  from_=1, to=self.parent.MainParamDict['MaxCols'], textvariable=self.columnNum, width = 6)
+        self.ColumnSpin.grid(row =0, column = 1, sticky = Tk.W)
+
+        # Make an entry to change the number of rows
+        self.rowNum = Tk.StringVar(self)
+        self.rowNum.set(self.parent.MainParamDict['NumOfRows']) # default value
+        self.rowNum.trace('w', self.RowNumChanged)
+        ttk.Label(lay, text="Rows").grid(row=1, column=0, sticky=Tk.W)
+        self.RowSpin = ttk.Spinbox(lay, from_=1, to=self.parent.MainParamDict['MaxRows'], textvariable=self.rowNum, width = 6)
+        self.RowSpin.grid(row =1, column = 1, sticky = Tk.W)
+
+        # Control whether or not axes are shared with a radio box:
+        self.toLinkList = ['None', 'All spatial', 'All non p-x', 'All 2-D spatial']
+        self.LinkedVar = Tk.IntVar()
+        self.LinkedVar.set(self.parent.MainParamDict['LinkSpatial'])
+        ttk.Label(lay, text='Share spatial axes').grid(row = 2, column = 0, sticky = Tk.W)
+        linkbox = ttk.Frame(lay)
+        for i in range(len(self.toLinkList)):
+            ttk.Radiobutton(linkbox,
+                    text=self.toLinkList[i],
+                    variable=self.LinkedVar,
+                    command = self.RadioLinked,
+                    value=i).grid(row = i // 2, column = i % 2, sticky = Tk.W)
+        linkbox.grid(row = 2, column = 1, sticky = Tk.W)
+
+        # Control whether or not Title is shown
+        self.TitleVar = Tk.IntVar()
+        self.TitleVar.set(self.parent.MainParamDict['ShowTitle'])
+        self.TitleVar.trace('w', self.TitleChanged)
+
+        self.AspectVar = Tk.IntVar()
+        self.AspectVar.set(self.parent.MainParamDict['ImageAspect'])
+        self.AspectVar.trace('w', self.AspectVarChanged)
+
+        self.CbarOrientation = Tk.IntVar()
+        self.CbarOrientation.set(self.parent.MainParamDict['HorizontalCbars'])
+        self.CbarOrientation.trace('w', self.OrientationChanged)
+
+        self.LinkKVar = Tk.IntVar()
+        self.LinkKVar.set(self.parent.MainParamDict['LinkK'])
+        self.LinkKVar.trace('w', self.LinkKChanged)
+
+        checks = ttk.Frame(lay)
+        ttk.Checkbutton(checks, text = "Show title", variable = self.TitleVar).grid(row = 0, column = 0, sticky = Tk.W)
+        tip(ttk.Checkbutton(checks, text = "Square pixels (aspect = 1)", variable = self.AspectVar),
+            'Draw 2D images with equal scales on both axes').grid(row = 0, column = 1, sticky = Tk.W)
+        ttk.Checkbutton(checks, text = "Horizontal colorbars", variable = self.CbarOrientation).grid(row = 1, column = 0, sticky = Tk.W)
+        ttk.Checkbutton(checks, text = "Share k-axes", variable = self.LinkKVar).grid(row = 1, column = 1, sticky = Tk.W)
+        checks.columnconfigure(0, minsize = 150)
+        checks.grid(row = 3, column = 0, columnspan = 2, sticky = Tk.W)
+
+        ####
+        # Colors
+        ####
+        cols = section('Colors', 2)
+        cols.columnconfigure(1, weight=1)
 
         # Have a list of the color maps
         self.cmapvar = Tk.StringVar(self)
         self.cmapvar.set(self.parent.MainParamDict['ColorMap']) # default value
         self.cmapvar.trace('w', self.CmapChanged)
 
-        ttk.Label(frm, text="Color map:").grid(row=2)
-        cmapChooser = ttk.OptionMenu(frm, self.cmapvar, self.parent.MainParamDict['ColorMap'], *tuple(new_cmaps.sequential))
-        cmapChooser.grid(row =2, column = 1, sticky = Tk.W + Tk.E)
+        ttk.Label(cols, text="Colormap").grid(row=0, column=0, sticky=Tk.W)
+        cmapChooser = ttk.OptionMenu(cols, self.cmapvar, self.parent.MainParamDict['ColorMap'], *tuple(new_cmaps.sequential))
+        cmapChooser.grid(row =0, column = 1, sticky = Tk.W + Tk.E)
 
         # Have a list of the color maps
         self.divcmapList = new_cmaps.cmaps.keys()
@@ -1097,36 +1265,14 @@ class SettingsFrame(Tk.Toplevel):
         self.div_cmapvar.set(self.parent.MainParamDict['DivColorMap']) # default value
         self.div_cmapvar.trace('w', self.DivCmapChanged)
 
-        ttk.Label(frm, text="Diverging Cmap:").grid(row=3)
-        cmapChooser = ttk.OptionMenu(frm, self.div_cmapvar, self.parent.MainParamDict['DivColorMap'], *tuple(new_cmaps.diverging))
-        cmapChooser.grid(row =3, column = 1, sticky = Tk.W + Tk.E)
+        ttk.Label(cols, text="Diverging colormap").grid(row=1, column=0, sticky=Tk.W)
+        cmapChooser = ttk.OptionMenu(cols, self.div_cmapvar, self.parent.MainParamDict['DivColorMap'], *tuple(new_cmaps.diverging))
+        cmapChooser.grid(row =1, column = 1, sticky = Tk.W + Tk.E)
 
-
-        # Make an entry to change the number of columns
-        self.columnNum = Tk.StringVar(self)
-        self.columnNum.set(self.parent.MainParamDict['NumOfCols']) # default value
-        self.columnNum.trace('w', self.ColumnNumChanged)
-        ttk.Label(frm, text="# of columns:").grid(row=4)
-        self.ColumnSpin = ttk.Spinbox(frm,  from_=1, to=self.parent.MainParamDict['MaxCols'], textvariable=self.columnNum, width = 6)
-        self.ColumnSpin.grid(row =4, column = 1, sticky = Tk.W + Tk.E)
-
-        # Make an entry to change the number of columns
-        self.rowNum = Tk.StringVar(self)
-        self.rowNum.set(self.parent.MainParamDict['NumOfRows']) # default value
-        self.rowNum.trace('w', self.RowNumChanged)
-        ttk.Label(frm, text="# of rows:").grid(row=5)
-        self.RowSpin = ttk.Spinbox(frm, from_=1, to=self.parent.MainParamDict['MaxRows'], textvariable=self.rowNum, width = 6)
-        self.RowSpin.grid(row =5, column = 1, sticky = Tk.W + Tk.E)
-
-        self.PrtlStrideVar = Tk.StringVar()
-        self.PrtlStrideVar.set(str(self.parent.MainParamDict['PrtlStride']))
-        ttk.Entry(frm, textvariable = self.PrtlStrideVar, width =6).grid(row =6, column =1, sticky = Tk.W +Tk.E)
-        ttk.Label(frm, text='Particle stride').grid(row= 6,column =0)
-
-        # Control whether or not Title is shown
-        self.TitleVar = Tk.IntVar()
-        self.TitleVar.set(self.parent.MainParamDict['ShowTitle'])
-        self.TitleVar.trace('w', self.TitleChanged)
+        ####
+        # Axis limits
+        ####
+        lims = section('Axis limits', 3)
 
         self.LimVar = Tk.IntVar()
         self.LimVar.set(self.parent.MainParamDict['SetxLim'])
@@ -1137,59 +1283,66 @@ class SettingsFrame(Tk.Toplevel):
         self.xright = Tk.StringVar()
         self.xright.set(str(self.parent.MainParamDict['xRight']))
 
-
-        ttk.Label(frm, text = 'min').grid(row= 7, column = 1, sticky = Tk.N)
-        ttk.Label(frm, text = 'max').grid(row= 7, column = 2, sticky = Tk.N)
-        cb = ttk.Checkbutton(frm, text ='Set xlim',
-                        variable = self.LimVar)
-        cb.grid(row = 8, sticky = Tk.N)
-        ttk.Entry(frm, textvariable=self.xleft, width = 8).grid(row = 8, column =1, sticky = Tk.N)
-        ttk.Entry(frm, textvariable=self.xright, width = 8).grid(row = 8, column =2, sticky = Tk.N)
-
-
+        ttk.Label(lims, text = 'min', foreground = 'gray40').grid(row= 0, column = 1, sticky = Tk.W)
+        ttk.Label(lims, text = 'max', foreground = 'gray40').grid(row= 0, column = 2, sticky = Tk.W)
+        ttk.Checkbutton(lims, text ='Set x limits', variable = self.LimVar).grid(row = 1, sticky = Tk.W)
+        ttk.Entry(lims, textvariable=self.xleft, width = 8).grid(row = 1, column =1, sticky = Tk.W)
+        ttk.Entry(lims, textvariable=self.xright, width = 8).grid(row = 1, column =2, sticky = Tk.W)
 
         self.yLimVar = Tk.IntVar()
         self.yLimVar.set(self.parent.MainParamDict['SetyLim'])
         self.yLimVar.trace('w', self.yLimChanged)
-
-
 
         self.yleft = Tk.StringVar()
         self.yleft.set(str(self.parent.MainParamDict['yBottom']))
         self.yright = Tk.StringVar()
         self.yright.set(str(self.parent.MainParamDict['yTop']))
 
-
-        ttk.Checkbutton(frm, text ='Set ylim',
-                        variable = self.yLimVar).grid(row = 9, sticky = Tk.N)
-        ttk.Entry(frm, textvariable=self.yleft, width = 8 ).grid(row = 9, column =1, sticky = Tk.N)
-        ttk.Entry(frm, textvariable=self.yright, width =8 ).grid(row = 9, column =2, sticky = Tk.N)
+        ttk.Checkbutton(lims, text ='Set y limits', variable = self.yLimVar).grid(row = 2, sticky = Tk.W)
+        ttk.Entry(lims, textvariable=self.yleft, width = 8 ).grid(row = 2, column =1, sticky = Tk.W)
+        ttk.Entry(lims, textvariable=self.yright, width =8 ).grid(row = 2, column =2, sticky = Tk.W)
 
         self.kLimVar = Tk.IntVar()
         self.kLimVar.set(self.parent.MainParamDict['SetkLim'])
         self.kLimVar.trace('w', self.kLimChanged)
-
-
 
         self.kleft = Tk.StringVar()
         self.kleft.set(str(self.parent.MainParamDict['kLeft']))
         self.kright = Tk.StringVar()
         self.kright.set(str(self.parent.MainParamDict['kRight']))
 
-
-        ttk.Checkbutton(frm, text ='Set klim', variable = self.kLimVar).grid(row = 10, sticky = Tk.N)
-        ttk.Entry(frm, textvariable=self.kleft, width = 8 ).grid(row = 10, column =1, sticky = Tk.N)
-        ttk.Entry(frm, textvariable=self.kright, width =8 ).grid(row = 10, column =2, sticky = Tk.N)
+        ttk.Checkbutton(lims, text ='Set k limits', variable = self.kLimVar).grid(row = 3, sticky = Tk.W)
+        ttk.Entry(lims, textvariable=self.kleft, width = 8 ).grid(row = 3, column =1, sticky = Tk.W)
+        ttk.Entry(lims, textvariable=self.kright, width =8 ).grid(row = 3, column =2, sticky = Tk.W)
 
         self.xRelVar = Tk.IntVar()
         self.xRelVar.set(self.parent.MainParamDict['xLimsRelative'])
         self.xRelVar.trace('w', self.xRelChanged)
-        ttk.Checkbutton(frm, text = "x limits & zooms relative to shock",
-                        variable = self.xRelVar).grid(row = 11, columnspan = 3, sticky = Tk.W)
+        ttk.Checkbutton(lims, text = "x limits & zooms relative to shock",
+                        variable = self.xRelVar).grid(row = 4, columnspan = 3, sticky = Tk.W)
 
-        framecb = ttk.Frame(frm)
+        self.ConstantShockVar = Tk.IntVar()
+        self.ConstantShockVar.set(self.parent.MainParamDict['ConstantShockVel'])
+        self.ConstantShockVar.trace('w', self.ShockSpeedVarChanged)
+        tip(ttk.Checkbutton(lims, text = "Constant shock velocity", variable = self.ConstantShockVar),
+            'Place the shock assuming it moves at a constant speed').grid(row = 5, columnspan = 3, sticky = Tk.W)
 
-        ttk.Label(framecb, text='Choose 2D plane:').pack(side = Tk.LEFT, expand = 0)
+        # Measure positions from the middle of the box rather than its wall.
+        self.CenterOriginVar = Tk.IntVar()
+        self.CenterOriginVar.set(self.parent.MainParamDict['CenterOrigin'])
+        self.CenterOriginVar.trace('w', self.CenterOriginChanged)
+        tip(ttk.Checkbutton(lims, text = "Origin at box center", variable = self.CenterOriginVar),
+            'Measure positions from the middle of the box rather than its wall').grid(row = 6, columnspan = 3, sticky = Tk.W)
+
+        ####
+        # 2D slice & lineouts
+        ####
+        slices = section('2D slice & lineouts', 4)
+        self.SliceBox = slices
+
+        framecb = ttk.Frame(slices)
+
+        ttk.Label(framecb, text='2D plane').pack(side = Tk.LEFT, expand = 0)
         self.PlaneVar = Tk.IntVar()
         self.PlaneVar.set(self.parent.MainParamDict['2DSlicePlane'])
         self.xybutton = ttk.Radiobutton(framecb,
@@ -1210,14 +1363,14 @@ class SettingsFrame(Tk.Toplevel):
                             command = self.RadioPlane,
                             value=2)
         self.yzbutton.pack(side = Tk.LEFT, expand = 0)
-        framecb.grid(row = 12, columnspan = 4)
+        framecb.grid(row = 0, column = 0, sticky = Tk.W)
 
-        framex = ttk.Frame(frm)
+        framex = ttk.Frame(slices)
         self.xSliceVar = Tk.IntVar()
         self.xSliceVar.set(self.parent.xSlice)
         self.units_listx = []
         for i in range(self.parent.MaxXInd+1):
-            self.units_listx.append(str(i*self.parent.istep/self.parent.c_omp))
+            self.units_listx.append(self.SliceLabel('x', i))
 
         self.xSliceVarC_omp = Tk.StringVar()
         self.xSliceVarC_omp.set(self.units_listx[self.xSliceVar.get()])
@@ -1227,12 +1380,10 @@ class SettingsFrame(Tk.Toplevel):
         labelx = ttk.Label(framex, text='x-slice')#
         labelx.pack(side=Tk.LEFT, fill=Tk.BOTH, expand=0)
 
-
         # A slider that will select the 2D slice in the simulation
         self.sliderx = ttk.Scale(framex, from_=0, to=self.parent.MaxXInd, command = self.xScaleHandler)
         self.sliderx.set(self.xSliceVar.get())
         self.sliderx.pack(side=Tk.LEFT, fill=Tk.BOTH, expand=1)
-
 
         self.txtEnterx = ttk.Entry(framex, textvariable=self.xSliceVarC_omp, width=6)
         self.txtEnterx.pack(side=Tk.LEFT, fill = Tk.BOTH, expand = 0)
@@ -1243,15 +1394,14 @@ class SettingsFrame(Tk.Toplevel):
         # bind releasing the moust button to updating the plots.
         self.sliderx.bind("<ButtonRelease-1>", self.xUpdateValue)
 
-
         self.framex = framex
 
-        framey = ttk.Frame(frm)
+        framey = ttk.Frame(slices)
         self.ySliceVar = Tk.IntVar()
         self.ySliceVar.set(self.parent.ySlice)
         self.units_listy = []
         for i in range(self.parent.MaxYInd+1):
-            self.units_listy.append(str(i*self.parent.istep/self.parent.c_omp))
+            self.units_listy.append(self.SliceLabel('y', i))
 
         self.ySliceVarC_omp = Tk.StringVar()
         self.ySliceVarC_omp.set(self.units_listy[self.ySliceVar.get()])
@@ -1260,12 +1410,10 @@ class SettingsFrame(Tk.Toplevel):
         labely = ttk.Label(framey, text='y-slice')#
         labely.pack(side=Tk.LEFT, fill=Tk.BOTH, expand=0)
 
-
         # A slider that will select the 2D slice in the simulation
         self.slidery = ttk.Scale(framey, from_=0, to=self.parent.MaxYInd, command = self.yScaleHandler)
         self.slidery.set(self.ySliceVar.get())
         self.slidery.pack(side=Tk.LEFT, fill=Tk.BOTH, expand=1)
-
 
         self.txtEntery = ttk.Entry(framey, textvariable=self.ySliceVarC_omp, width=6)
         self.txtEntery.pack(side=Tk.LEFT, fill = Tk.BOTH, expand = 0)
@@ -1276,16 +1424,15 @@ class SettingsFrame(Tk.Toplevel):
         # bind releasing the moust button to updating the plots.
         self.slidery.bind("<ButtonRelease-1>", self.yUpdateValue)
 
-
         self.framey = framey
 
-        framez = ttk.Frame(frm)
+        framez = ttk.Frame(slices)
         self.zSliceVar = Tk.IntVar()
         self.zSliceVar.set(int(np.around(self.parent.MainParamDict['zSlice']*self.parent.MaxZInd)))
 
         self.units_listz = []
         for i in range(self.parent.MaxZInd+1):
-            self.units_listz.append(str(i*self.parent.istep/self.parent.c_omp))
+            self.units_listz.append(self.SliceLabel('z', i))
 
         self.zSliceVarC_omp = Tk.StringVar()
         self.zSliceVarC_omp.set(self.units_listz[self.zSliceVar.get()])
@@ -1308,87 +1455,65 @@ class SettingsFrame(Tk.Toplevel):
             self.txtEnterz.state(['disabled'])
             self.sliderz.state(['disabled'])
 
-
         self.framez = framez
         # Only the slider for the axis across the 2D plane is shown.
         self.GridPlaneSlider()
 
-        cb = ttk.Checkbutton(frm, text = "Show Title",
-                        variable = self.TitleVar)
-        cb.grid(row = 16, sticky = Tk.W)
-        # Control whether or not axes are shared with a radio box:
-        self.toLinkList = ['None', 'All spatial', 'All non p-x', 'All 2-D spatial']
-        self.LinkedVar = Tk.IntVar()
-        self.LinkedVar.set(self.parent.MainParamDict['LinkSpatial'])
-
-        ttk.Label(frm, text='Share spatial axes:').grid(row = 0, column = 2, sticky = Tk.W)
-
-        for i in range(len(self.toLinkList)):
-            ttk.Radiobutton(frm,
-                    text=self.toLinkList[i],
-                    variable=self.LinkedVar,
-                    command = self.RadioLinked,
-                    value=i).grid(row = 1+i, column = 2, sticky =Tk.N)
-
-        self.AspectVar = Tk.IntVar()
-        self.AspectVar.set(self.parent.MainParamDict['ImageAspect'])
-        self.AspectVar.trace('w', self.AspectVarChanged)
-
-        cb = ttk.Checkbutton(frm, text = "Aspect = 1",
-                                variable = self.AspectVar)
-        cb.grid(row = 16, column = 1, sticky = Tk.W)
-
-        self.ConstantShockVar = Tk.IntVar()
-        self.ConstantShockVar.set(self.parent.MainParamDict['ConstantShockVel'])
-        self.ConstantShockVar.trace('w', self.ShockSpeedVarChanged)
-
-        cb = ttk.Checkbutton(frm, text = "Constant Shock v",
-                                variable = self.ConstantShockVar)
-        cb.grid(row = 16, column = 2, sticky = Tk.W)
-
         # 1D lineouts are taken across the region the 2D panels show:
-        # through its centre, or averaged over all of it.
+        # through its centre, averaged over all of it, or through a fixed
+        # position, see plot_axes.lineout_window.
         self.Average1DVar = Tk.IntVar()
         self.Average1DVar.set(self.parent.MainParamDict['Average1D'])
         self.Average1DVar.trace('w', self.AverageChanged)
-        frame1d = ttk.Frame(frm)
-        ttk.Label(frame1d, text='1D lineouts across the 2D view:').pack(side=Tk.LEFT, expand=0)
-        for value, text in ((0, 'center'), (1, 'average')):
+        frame1d = ttk.Frame(slices)
+        ttk.Label(frame1d, text='1D lineouts').pack(side=Tk.LEFT, expand=0)
+        for value, text in ((plot_axes.LINEOUT_CENTER, 'through center'), (plot_axes.LINEOUT_AVERAGE, 'averaged'),
+                            (plot_axes.LINEOUT_AT_POSITION, 'at position')):
             ttk.Radiobutton(frame1d, text=text, variable=self.Average1DVar,
                             value=value).pack(side=Tk.LEFT, expand=0)
-        frame1d.grid(row = 14, columnspan = 4)
+        tip(frame1d, 'Where the 1D panels are cut across the region the 2D panels show')
+        frame1d.grid(row = 2, column = 0, sticky = Tk.W)
 
-        self.CbarOrientation = Tk.IntVar()
-        self.CbarOrientation.set(self.parent.MainParamDict['HorizontalCbars'])
-        self.CbarOrientation.trace('w', self.OrientationChanged)
+        # Where the lineouts are cut in the 'at position' mode. Only the two
+        # axes in the 2D plane can be set; the one across it is the plane's.
+        framecut = ttk.Frame(slices)
+        ttk.Label(framecut, text='Cut at').pack(side=Tk.LEFT, expand=0)
+        self.LineoutPosVars, self.LineoutPosFrames, self.LineoutPosEntries = {}, {}, {}
+        for axis in 'xyz':
+            var = Tk.StringVar()
+            var.set(self.SliceLabel(axis, plot_axes.lineout_position_index(self.parent, axis)))
+            box = ttk.Frame(framecut)
+            ttk.Label(box, text=axis + ' =').pack(side=Tk.LEFT, expand=0)
+            entry = ttk.Entry(box, textvariable=var, width=7)
+            entry.pack(side=Tk.LEFT, expand=0)
+            self.LineoutPosVars[axis], self.LineoutPosFrames[axis], self.LineoutPosEntries[axis] = var, box, entry
+        self.LineoutUnits = ttk.Label(framecut, text='[c_omp]')
+        self.ShowCutVar = Tk.IntVar()
+        self.ShowCutVar.set(self.parent.MainParamDict['ShowLineoutCut'])
+        self.ShowCutVar.trace('w', self.ShowCutChanged)
+        self.ShowCutButton = ttk.Checkbutton(framecut, text='Show cut', variable=self.ShowCutVar)
+        tip(self.ShowCutButton, 'Mark where the lineouts are cut on the 2D panels')
+        framecut.grid(row = 3, column = 0, sticky = Tk.W)
+        self.PackLineoutPos()
 
-        cb = ttk.Checkbutton(frm, text = "Horizontal Cbars",
-                                variable = self.CbarOrientation)
-        cb.grid(row = 17, sticky = Tk.W)
-
-
-        self.LinkKVar = Tk.IntVar()
-        self.LinkKVar.set(self.parent.MainParamDict['LinkK'])
-        self.LinkKVar.trace('w', self.LinkKChanged)
-
-        cb = ttk.Checkbutton(frm, text = "Share k-axes",
-                                variable = self.LinkKVar)
-        cb.grid(row = 17, column =1, sticky = Tk.W)
-
-
+        ####
+        # Lorentz boost
+        ####
+        boost = section('Lorentz boost', 5)
 
         self.LorentzBoostVar = Tk.IntVar()
         self.LorentzBoostVar.set(self.parent.MainParamDict['DoLorentzBoost'])
         self.LorentzBoostVar.trace('w', self.LorentzBoostChanged)
-        cb = ttk.Checkbutton(frm, text='Boost phase plots along x', variable =  self.LorentzBoostVar).grid(row = 18, sticky = Tk.W)
+        ttk.Checkbutton(boost, text='Boost phase plots along x', variable =  self.LorentzBoostVar).grid(row = 0, columnspan = 2, sticky = Tk.W)
         # One number sets the speed of the frame: a value below 1 in size is
         # read as beta = v/c, anything else as the Lorentz factor Gamma.
-        ttk.Label(frm, text='Frame speed (β or Γ):').grid(row= 18, column =1, sticky = Tk.E)
+        ttk.Label(boost, text='Frame speed (β or Γ)').grid(row= 1, column =0, sticky = Tk.W)
         self.GammaVar = Tk.StringVar()
         self.GammaVar.set(str(self.parent.MainParamDict['GammaBoost']))
-        ttk.Entry(frm, textvariable=self.GammaVar, width = 7).grid(row = 18, column = 2, sticky = Tk.W)
-        self.BoostReadout = ttk.Label(frm, foreground = 'gray30')
-        self.BoostReadout.grid(row = 19, column = 0, columnspan = 3, sticky = Tk.W)
+        tip(ttk.Entry(boost, textvariable=self.GammaVar, width = 7),
+            'Below 1 in size it is read as β = v/c, otherwise as the Lorentz factor Γ').grid(row = 1, column = 1, sticky = Tk.W)
+        self.BoostReadout = ttk.Label(boost, foreground = 'gray30')
+        self.BoostReadout.grid(row = 2, column = 0, columnspan = 2, sticky = Tk.W)
         self.GammaVar.trace('w', self.UpdateBoostReadout)
         self.UpdateBoostReadout()
 
@@ -1454,7 +1579,51 @@ class SettingsFrame(Tk.Toplevel):
     def AverageChanged(self, *args):
         if self.parent.MainParamDict['Average1D'] != self.Average1DVar.get():
             self.parent.MainParamDict['Average1D'] = self.Average1DVar.get()
+            self.PackLineoutPos()
             self.parent.RenewCanvas()
+
+    def PackLineoutPos(self):
+        '''Show the lineout position entries for the axes in the 2D plane.
+
+        They can only be typed in when the lineouts are cut at a position.'''
+        for box in self.LineoutPosFrames.values():
+            box.pack_forget()
+        self.LineoutUnits.pack_forget()
+        self.ShowCutButton.pack_forget()
+        enabled = self.Average1DVar.get() == plot_axes.LINEOUT_AT_POSITION
+        for axis in plot_axes.SLICE_PLANE_AXES[self.parent.MainParamDict['2DSlicePlane']]:
+            self.LineoutPosFrames[axis].pack(side=Tk.LEFT, expand=0, padx=(4, 0))
+            self.LineoutPosEntries[axis].state(['!disabled' if enabled else 'disabled'])
+        self.LineoutUnits.pack(side=Tk.LEFT, expand=0)
+        self.ShowCutButton.pack(side=Tk.LEFT, expand=0, padx=(10, 0))
+
+    def ShowCutChanged(self, *args):
+        if bool(self.ShowCutVar.get()) != bool(self.parent.MainParamDict['ShowLineoutCut']):
+            self.parent.MainParamDict['ShowLineoutCut'] = bool(self.ShowCutVar.get())
+            self.parent.DrawLineoutCuts()
+            self.parent.canvas.draw_idle()
+
+    def CheckIfLineoutPosChanged(self):
+        '''Read the lineout positions typed in. Whether the plots need renewing.'''
+        to_reload = False
+        for axis, var in self.LineoutPosVars.items():
+            top = {'x': self.parent.MaxXInd, 'y': self.parent.MaxYInd, 'z': self.parent.MaxZInd}[axis]
+            index = plot_axes.lineout_position_index(self.parent, axis)
+            try:
+                typed = int(np.around((float(var.get()) + plot_axes.origin_offset(self.parent, axis))
+                                      * self.parent.c_omp/self.parent.istep))
+            except ValueError:
+                #if they type in random stuff, just set it to the param value
+                var.set(self.SliceLabel(axis, index))
+                continue
+            typed = min(max(typed, 0), top)
+            var.set(self.SliceLabel(axis, typed))
+            if typed != index and top > 0:
+                self.parent.MainParamDict[axis + 'Lineout'] = float(typed)/top
+                to_reload = True
+        # Positions typed in while the lineouts are cut some other way are
+        # only kept for later.
+        return to_reload and self.Average1DVar.get() == plot_axes.LINEOUT_AT_POSITION
 
     def OrientationChanged(self, *args):
         if self.CbarOrientation.get() == self.parent.MainParamDict['HorizontalCbars']:
@@ -1521,6 +1690,7 @@ class SettingsFrame(Tk.Toplevel):
         else:
             self.parent.MainParamDict['2DSlicePlane'] = self.PlaneVar.get()
             self.GridPlaneSlider()
+            self.PackLineoutPos()
             # Which panels share an axis depends on the plane, and a redraw
             # also retries any panel the last plane could not show.
             self.parent.RenewCanvas(ForceRedraw = True)
@@ -1532,7 +1702,7 @@ class SettingsFrame(Tk.Toplevel):
         # All are taken out first, so the one shown never shares its cell.
         for frame in frames:
             frame.grid_remove()
-        frames[self.PlaneVar.get()].grid(row = 13, columnspan = 4)
+        frames[self.PlaneVar.get()].grid(row = 1, column = 0, sticky = Tk.EW)
 
     def LinkKChanged(self, *args):
         # If the shared axes are changed, the whole plot must be redrawn
@@ -1541,6 +1711,24 @@ class SettingsFrame(Tk.Toplevel):
         else:
             self.parent.MainParamDict['LinkK'] = self.LinkKVar.get()
             self.parent.RenewCanvas(ForceRedraw = True)
+
+    def SliceLabel(self, axis, index):
+        '''The position of slice `index` along `axis` as the slice entries show it.'''
+        position = index*self.parent.istep/self.parent.c_omp - plot_axes.origin_offset(self.parent, axis)
+        return str(position)
+
+    def CenterOriginChanged(self, *args):
+        if bool(self.CenterOriginVar.get()) == bool(self.parent.MainParamDict['CenterOrigin']):
+            return
+        self.parent.MainParamDict['CenterOrigin'] = bool(self.CenterOriginVar.get())
+        # The slice entries and the limits are read in the displayed
+        # coordinate, so the slice entries move with the origin.
+        for axis in 'xyz':
+            units = [self.SliceLabel(axis, i) for i in range(len(getattr(self, 'units_list' + axis)))]
+            setattr(self, 'units_list' + axis, units)
+            getattr(self, axis + 'SliceVarC_omp').set(units[getattr(self, axis + 'SliceVar').get()])
+            self.LineoutPosVars[axis].set(self.SliceLabel(axis, plot_axes.lineout_position_index(self.parent, axis)))
+        self.parent.RenewCanvas(ForceRedraw = True)
 
     def xRelChanged(self, *args):
         # If the shared axes are changed, the whole plot must be redrawn
@@ -1687,7 +1875,7 @@ class SettingsFrame(Tk.Toplevel):
         to_reload = False
         try:
             #make sure the user types in a float
-            self.xSliceVar.set(int(np.around(float(self.xSliceVarC_omp.get())*self.parent.c_omp/self.parent.istep)))
+            self.xSliceVar.set(int(np.around((float(self.xSliceVarC_omp.get()) + plot_axes.origin_offset(self.parent, 'x'))*self.parent.c_omp/self.parent.istep)))
             if int(self.xSliceVar.get()) < 0:
                 self.xSliceVar.set(0)
 
@@ -1705,7 +1893,7 @@ class SettingsFrame(Tk.Toplevel):
 
         try:
             #make sure the user types in a float
-            self.ySliceVar.set(int(np.around(float(self.ySliceVarC_omp.get())*self.parent.c_omp/self.parent.istep)))
+            self.ySliceVar.set(int(np.around((float(self.ySliceVarC_omp.get()) + plot_axes.origin_offset(self.parent, 'y'))*self.parent.c_omp/self.parent.istep)))
             if int(self.ySliceVar.get()) < 0:
                 self.ySliceVar.set(0)
 
@@ -1722,7 +1910,7 @@ class SettingsFrame(Tk.Toplevel):
 
         try:
             #make sure the user types in a float
-            self.zSliceVar.set(int(np.around(float(self.zSliceVarC_omp.get())*self.parent.c_omp/self.parent.istep)))
+            self.zSliceVar.set(int(np.around((float(self.zSliceVarC_omp.get()) + plot_axes.origin_offset(self.parent, 'z'))*self.parent.c_omp/self.parent.istep)))
             if int(self.zSliceVar.get()) < 0:
                 self.zSliceVar.set(0)
 
@@ -1767,6 +1955,7 @@ class SettingsFrame(Tk.Toplevel):
         to_reload += self.CheckIfGammaChanged()
         to_reload += self.CheckIfStrideChanged()
         to_reload += self.CheckIfSliceChanged()
+        to_reload += self.CheckIfLineoutPosChanged()
         if to_reload:
             self.parent.RenewCanvas()
 
@@ -1889,7 +2078,7 @@ class SettingsDock(QtWidgets.QWidget):
         self.hint = QtWidgets.QLabel(self.HINT)
         self.hint.setAlignment(Qt.AlignCenter)
         self.hint.setWordWrap(True)
-        self.hint.setStyleSheet('color: gray; padding: 24px;')
+        self.hint.setObjectName('SettingsHint')
         self.stack = QtWidgets.QStackedWidget()
         self.stack.addWidget(self.hint)
         self.stack.addWidget(self.tabs)
@@ -2125,13 +2314,15 @@ class MainApp:
                           u'indi': 'Prtl',
                           u'divE': 'Flds',
                           u'ppc0': 'Param'}
+        # Number density of a single Tristan v2 species, e.g. 'dens_sp3'
+        self.H5KeyDict.update({'dens_sp%d' % s: 'Flds' for s in range(1, 65)})
         self.prtl_keys = []
         for k, v in self.H5KeyDict.items():
             if v =='Prtl':
                 self.prtl_keys.append(k)
 
         # Create the figure
-        self.f = Figure(figsize = (2,2), dpi = 100, edgecolor = 'none', facecolor = 'w')
+        self.f = Figure(figsize = (2,2), dpi = 100, edgecolor = 'none', facecolor = theme.fig_bg())
         self.canvas = IseultCanvas(self.f)
         self.window.setCentralWidget(self.canvas)
 
@@ -2157,6 +2348,22 @@ class MainApp:
         # Add the toolbar
         self.toolbar = MyCustomToolbar(self.canvas, self, self.window)
         self.window.addToolBar(Qt.TopToolBarArea, self.toolbar)
+
+        # Arrange mode: moving and resizing the panels on the grid by dragging
+        self.arrange_overlay = ArrangeOverlay(self.canvas, self)
+        self.arrange_action = QtGui.QAction('Arrange', self.window)
+        self.arrange_action.setCheckable(True)
+        self.arrange_action.setShortcut(QtGui.QKeySequence('Ctrl+L'))
+        self.arrange_action.setToolTip('Arrange panels (Ctrl+L): drag panels to move or swap them, '
+                                       'drag their edges to span cells')
+        self.arrange_action.toggled.connect(self.SetArrangeMode)
+        self.toolbar.addSeparator()
+        self.toolbar.addAction(self.arrange_action)
+        # Pan or zoom chosen while arranging ends arranging
+        for name in ('pan', 'zoom'):
+            tool = self.toolbar._actions.get(name)
+            if tool is not None:
+                tool.triggered.connect(lambda checked = False: self.SetArrangeMode(False))
 
         self.BuildMenus()
         self.BuildShortcuts()
@@ -2211,9 +2418,31 @@ class MainApp:
         dock_action.setText('Settings Panel')
         dock_action.setShortcut(QtGui.QKeySequence('Ctrl+E'))
         viewMenu.addAction(dock_action)
+        viewMenu.addAction(self.arrange_action)
+        viewMenu.addSeparator()
+        themeMenu = viewMenu.addMenu('Theme')
+        self.theme_actions = QtGui.QActionGroup(self.window)
+        for name in theme.THEMES:
+            action = themeMenu.addAction(name.capitalize())
+            action.setCheckable(True)
+            action.setChecked(name == theme.current())
+            action.triggered.connect(lambda checked=False, name=name: self.SetTheme(name))
+            self.theme_actions.addAction(action)
 
         self.presetMenu = menubar.addMenu('&Preset Views')
         self.presetMenu.aboutToShow.connect(self.ViewUpdate)
+
+    def SetTheme(self, name):
+        '''Switch the window and the figure to the light or dark theme.'''
+        if name == theme.current():
+            return
+        theme.install(QtWidgets.QApplication.instance(), name)
+        theme.save_theme(name)
+        self.toolbar.restyle()
+        self.playbackbar.restyle()
+        self.f.set_facecolor(theme.fig_bg())
+        # Every artist takes its colours when it is made, so make them again
+        self.RenewCanvas(ForceRedraw = True)
 
     def BuildShortcuts(self):
         # Window-wide keys. A text box that uses the key itself (e.g. the
@@ -2334,7 +2563,11 @@ class MainApp:
         # See ./iseult_configs/Default.cfg for a description of what each parameter does.
         self.MainParamDict = {'zSlice': 0.0, # THIS IS A float WHICH IS THE RELATIVE POSITION OF THE 2D SLICE 0->1
                               '2DSlicePlane': 0, # 0 = x-y plane, 1 == x-z plane, 2 == y-z plane
-                              'Average1D': 0,
+                              'Average1D': 0, # 0 = through the centre of the 2D view, 1 = averaged over it, 2 = at xLineout, ...
+                              'xLineout': 0.5, # Where lineouts are cut in the 'at position' mode, as fractions of the domain
+                              'yLineout': 0.5,
+                              'zLineout': 0.5,
+                              'ShowLineoutCut': True, # Mark where the lineouts are cut on the 2D panels
                               'ySlice': 0.5, # THIS IS A FLOAT WHICH IS THE RELATIVE POSITION OF THE 1D SLICE 0->1
                               'xSlice': 0.5, # THIS IS A FLOAT WHICH IS THE RELATIVE POSITION OF THE 1D SLICE 0->1
                               'WindowSize': '1200x700',
@@ -2378,6 +2611,7 @@ class MainApp:
                               'cbarLabelPad': 15,
                               'SetxLim': False,
                               'xLimsRelative': False,
+                              'CenterOrigin': False,
                               'ConstantShockVel': True,
                               'xRight': 100.0,
                               'LinkSpatial': 1,
@@ -2400,7 +2634,11 @@ class MainApp:
                               'ion_fit_color': 'r',
                               'shock_color': 'w',
                               'FFT_color': 'k',
-                              'legendLabelSize':11}
+                              'legendLabelSize':11,
+                              # Panels spanning more than one grid cell, {'i_j': [rows, cols]},
+                              # and the cells left blank, [[i, j], ...]. See panel_layout.
+                              'PanelSpans': {},
+                              'EmptyCells': []}
         for key, val in cfgDict['MainParamDict'].items():
             self.MainParamDict[key] = val
         self.electron_color = self.MainParamDict['electron_color']
@@ -2521,11 +2759,12 @@ class MainApp:
         # Strip out .xdmf files
         flds_files = [path for path in flds_files if not path.suffix == '.xdmf']
 
-        # Find which files are in all four lists
+        # Find which files are in all of the param, fields and particle lists.
+        # The spectra are optional: the spectra panel bins the particles at a
+        # step with no spectra saved.
         intersection = set.intersection(set([filename.suffix for filename in param_files]),
                                         set([filename.suffix for filename in flds_files]),
-                                        set([filename.suffix for filename in prtl_files]),
-                                        set([filename.suffix for filename in spectra_files]))
+                                        set([filename.suffix for filename in prtl_files]))
 
         # Check that there is at least one complete set of data. If not then return early
         if len(intersection) == 0:
@@ -2539,7 +2778,9 @@ class MainApp:
         self.PathDict['Param'] = sorted([path for path in param_files   if path.suffix in intersection])
         self.PathDict['Flds']  = sorted([path for path in flds_files    if path.suffix in intersection])
         self.PathDict['Prtl']  = sorted([path for path in prtl_files    if path.suffix in intersection])
-        self.PathDict['Spect'] = sorted([path for path in spectra_files if path.suffix in intersection])
+        # Lined up with the other lists, with None at a step with no spectra
+        spectra_by_suffix = {path.suffix: path for path in spectra_files}
+        self.PathDict['Spect'] = [spectra_by_suffix.get(path.suffix) for path in self.PathDict['Param']]
 
         if reload_mode:
             if int(self.cmd_args.n)!=-1:
@@ -2718,15 +2959,141 @@ class MainApp:
         # To prevent orphaned windows, we have to kill all of the windows of the
         # subplots that are no longer shown.
 
-        for i in range(self.MainParamDict['MaxRows']):
-            for j in range(self.MainParamDict['MaxCols']):
-                if i < self.MainParamDict['NumOfRows'] and j < self.MainParamDict['NumOfCols']:
-                    pass
-                elif self.SubPlotList[i][j].graph.settings_window is not None:
-                    self.SubPlotList[i][j].graph.settings_window.destroy()
-
+        self.CloseHiddenPanelSettings()
         self.gs0 = gridspec.GridSpec(self.MainParamDict['NumOfRows'],self.MainParamDict['NumOfCols'])
         self.RenewCanvas(keep_view = False, ForceRedraw = True)
+        if self.arrange_overlay.isVisible():
+            self.arrange_overlay.update()
+
+    ####
+    #
+    # The arrangement of the panels on the grid, see panel_layout
+    #
+    ####
+
+    def PanelLayout(self):
+        '''The current arrangement of the panels on the grid.'''
+        return PanelLayout.from_params(self.MainParamDict)
+
+    def PanelPositions(self):
+        '''The (row, col) of every panel shown, i.e. the cell of SubPlotList
+        that holds it, in reading order. A panel spanning several cells is
+        held at its top-left one; the others are not shown at all.'''
+        return self.PanelLayout().anchors()
+
+    def CellSpec(self, pos):
+        '''The SubplotSpec of the area the panel held at `pos` takes up.'''
+        rect = self.PanelLayout().rect(pos)
+        if rect is None:
+            return self.gs0[tuple(pos)]
+        i, j, h, w = rect
+        return self.gs0[i:i+h, j:j+w]
+
+    def CloseHiddenPanelSettings(self):
+        '''Close the settings of panels that are no longer on the figure.'''
+        shown = set(self.PanelPositions())
+        for i in range(self.MainParamDict['MaxRows']):
+            for j in range(self.MainParamDict['MaxCols']):
+                if (i, j) in shown:
+                    continue
+                graph = getattr(self.SubPlotList[i][j], 'graph', None)
+                window = getattr(graph, 'settings_window', None)
+                if window is not None:
+                    window.destroy()
+
+    def ApplyLayout(self, result):
+        '''Rearrange the panels as `result`, a (PanelLayout, slot_moves) pair
+        from one of PanelLayout's operations, and redraw. None does nothing.'''
+        if result is None:
+            return False
+        layout, moves = result
+        if moves:
+            moved = {src: self.SubPlotList[src[0]][src[1]] for src in moves}
+            for src, dst in moves.items():
+                wrapper = moved[src]
+                self.SubPlotList[dst[0]][dst[1]] = wrapper
+                wrapper.pos = dst
+                window = getattr(wrapper.graph, 'settings_window', None)
+                if window is not None:
+                    try:
+                        window.wm_title(re.sub(r'\(\d+,\s*\d+\)', '(%d,%d)' % dst, window.wm_title()))
+                    except Exception:
+                        pass
+            # The zoom of each panel is read back at the redraw by the cell
+            # it was drawn in, so it has to follow the panel to its new cell.
+            for panel in getattr(self, 'drawn_panels', []):
+                if panel['pos'] in moves:
+                    panel['pos'] = moves[panel['pos']]
+            prev = getattr(self, 'prev_ctype_list', None)
+            if prev:
+                old = {src: prev[src[0]][src[1]] for src in moves
+                       if src[0] < len(prev) and src[1] < len(prev[src[0]])}
+                for src, dst in moves.items():
+                    if src in old and dst[0] < len(prev) and dst[1] < len(prev[dst[0]]):
+                        prev[dst[0]][dst[1]] = old[src]
+        layout.to_params(self.MainParamDict)
+        self.CloseHiddenPanelSettings()
+        self.RenewCanvas(ForceRedraw = True)
+        if self.arrange_overlay.isVisible():
+            self.arrange_overlay.update()
+        return True
+
+    def AddPanel(self, cell, ctype):
+        '''Put a new panel showing `ctype` into the empty `cell`.'''
+        result = self.PanelLayout().add(cell)
+        if result is None:
+            return
+        wrapper = self.SubPlotList[cell[0]][cell[1]]
+        if wrapper.chartType != ctype:
+            wrapper.SetGraph(ctype)
+        self.ApplyLayout(result)
+
+    def ChangePanelChart(self, pos, ctype):
+        '''Show `ctype` in the panel held at `pos`.'''
+        wrapper = self.SubPlotList[pos[0]][pos[1]]
+        if wrapper.chartType == ctype:
+            return
+        old_window = getattr(wrapper.graph, 'settings_window', None)
+        wrapper.ChangeGraph(ctype)
+        if old_window is not None:
+            old_window.destroy()
+
+    def SetGridSize(self, rows, cols):
+        '''Change the number of rows and columns of the grid.'''
+        rows = max(1, min(int(rows), self.MainParamDict['MaxRows']))
+        cols = max(1, min(int(cols), self.MainParamDict['MaxCols']))
+        if (rows, cols) == (self.MainParamDict['NumOfRows'], self.MainParamDict['NumOfCols']):
+            return
+        self.MainParamDict['NumOfRows'] = rows
+        self.MainParamDict['NumOfCols'] = cols
+        # Keep the general settings, if open, showing the new size
+        window = self.settings_window
+        if window is not None:
+            for var, val in ((getattr(window, 'rowNum', None), rows), (getattr(window, 'columnNum', None), cols)):
+                if var is not None:
+                    try:
+                        var.set(val)
+                    except Exception:
+                        pass
+        self.UpdateGridSpec()
+
+    def SetArrangeMode(self, on):
+        '''Turn arrange mode, where the panels are moved with the mouse, on or off.'''
+        on = bool(on)
+        if self.arrange_action.isChecked() != on:
+            self.arrange_action.setChecked(on)   # comes back here through toggled
+            return
+        if on:
+            # Leave matplotlib's pan or zoom, which would fight over the mouse
+            mode = getattr(self.toolbar, 'mode', '')
+            name = getattr(mode, 'name', str(mode))
+            if name == 'PAN':
+                self.toolbar.pan()
+            elif name == 'ZOOM':
+                self.toolbar.zoom()
+            self.arrange_overlay.start()
+        else:
+            self.arrange_overlay.stop()
 
     def LoadAllKeys(self):
         ''' A function that will find out will arrays need to be loaded for
@@ -2744,16 +3111,15 @@ class MainApp:
         self.ToLoad[self.H5KeyDict['mx']].append('mx')
         self.ToLoad[self.H5KeyDict['my']].append('my')
         # look at each subplot and see what is needed
-        for i in range(self.MainParamDict['NumOfRows']):
-            for j in range(self.MainParamDict['NumOfCols']):
-                # for each subplot, see what keys are needed
-                tmpList = self.SubPlotList[i][j].GetKeys()
+        for i, j in self.PanelPositions():
+            # for each subplot, see what keys are needed
+            tmpList = self.SubPlotList[i][j].GetKeys()
 
-                for elm in tmpList:
-                    # find out what type of file the key is stored in
-                    ftype = self.H5KeyDict[elm]
-                    # add the key to the list of that file type
-                    self.ToLoad[ftype].append(elm)
+            for elm in tmpList:
+                # find out what type of file the key is stored in
+                ftype = self.H5KeyDict[elm]
+                # add the key to the list of that file type
+                self.ToLoad[ftype].append(elm)
 
         # Check to make sure the 2DSlice is OK...
         # Grab c_omp & istep
@@ -2814,9 +3180,8 @@ class MainApp:
             self.NewDirectory = False
         # see if one of the plots is the total energy panel
         self.showing_total_energy_plt = False
-        for i in range(self.MainParamDict['NumOfRows']):
-            for j in range(self.MainParamDict['NumOfCols']):
-                self.showing_total_energy_plt += str(self.SubPlotList[i][j].chartType) == 'TotalEnergyPlot'
+        for i, j in self.PanelPositions():
+            self.showing_total_energy_plt += str(self.SubPlotList[i][j].chartType) == 'TotalEnergyPlot'
 
         if not self.TimeStep.value in self.TotalEnergyTimeSteps:
             if self.showing_total_energy_plt:
@@ -2841,8 +3206,8 @@ class MainApp:
                     if tmplist2[i] in self.DataDict.keys():
                         tmplist.remove(tmplist2[i])
                 # Now iterate over each path key and create a datadictionary
-                filepath = self.PathDict[pkey][self.TimeStep.value-1]
                 if len(tmplist)> 0:
+                    filepath = self.PathDict[pkey][self.TimeStep.value-1]
                     if pkey =='Prtl': # we load particle arrays with a stride because they are expensive
                         for elm in tmplist:
                             self.DataDict[elm] = data_loading.load_dataset(filepath, elm, slice(None, None, self.MainParamDict['PrtlStride']))
@@ -2862,8 +3227,8 @@ class MainApp:
             for pkey in self.ToLoad.keys():
                 tmplist = list(set(self.ToLoad[pkey])) # get rid of duplicate keys
                 # Load the file
-                filepath = self.PathDict[pkey][self.TimeStep.value-1]
                 if len(tmplist)> 0:
+                    filepath = self.PathDict[pkey][self.TimeStep.value-1]
                     if pkey =='Prtl': # we load particle arrays with a stride because they are expensive
                         for elm in tmplist:
                             self.DataDict[elm] = data_loading.load_dataset(filepath, elm, slice(None, None, self.MainParamDict['PrtlStride']))
@@ -3001,9 +3366,8 @@ class MainApp:
         self.cpu_y_locs = np.cumsum(self.DataDict['my']-5)/self.DataDict['c_omp']
         # Now that the DataDict is created, iterate over all the subplots and
         # load the data into them:
-        for i in range(self.MainParamDict['NumOfRows']):
-            for j in range(self.MainParamDict['NumOfCols']):
-                self.SubPlotList[i][j].LoadData()
+        for i, j in self.PanelPositions():
+            self.SubPlotList[i][j].LoadDataSafely()
 
     def MissingKey(self, filepath, elm):
         '''A stand-in for `elm`, which is not in the file at `filepath`.
@@ -3031,6 +3395,14 @@ class MainApp:
                 self.missing_keys_warned.add(what)
                 name = 'The divergence of E (divE)' if what == 'divE' else f'The velocity array \'{elm}\''
                 message = f'{name} is not in the fields files, so it is shown as zero.'
+                print('Warning: ' + message)
+                self.after(0, lambda: messagebox.showwarning('Missing Data', message))
+            return np.zeros(self.flds_shape)
+        elif elm.startswith('dens_sp'):
+            # A saved view can ask for a species this run does not have
+            if elm not in self.missing_keys_warned:
+                self.missing_keys_warned.add(elm)
+                message = f'There is no density for species {elm[len("dens_sp"):]} in the fields files, so it is shown as zero.'
                 print('Warning: ' + message)
                 self.after(0, lambda: messagebox.showwarning('Missing Data', message))
             return np.zeros(self.flds_shape)
@@ -3079,13 +3451,16 @@ class MainApp:
         # The panels as they were just drawn, so the next SaveView can read
         # each one's zoom even if its wrapper has since been given a new graph.
         self.drawn_panels = []
+        shown = set(self.PanelPositions())
         for i in range(self.MainParamDict['NumOfRows']):
             tmp_ctype_l = []
             for j in range(self.MainParamDict['NumOfCols']):
                 subplot = self.SubPlotList[i][j]
-                tmp_ctype_l.append(str(subplot.chartType))
+                # A cell with no panel of its own counts as no chart, so a
+                # panel later put there starts from its full view.
+                tmp_ctype_l.append(str(subplot.chartType) if (i, j) in shown else None)
                 axes = getattr(subplot.graph, 'axes', None)
-                if axes is None or subplot.draw_failed:
+                if (i, j) not in shown or axes is None or subplot.draw_failed:
                     continue
                 horiz, vert = plot_axes.plot_axes_of(subplot.graph)
                 self.drawn_panels.append({'pos': (i, j), 'axes': axes,
@@ -3096,53 +3471,51 @@ class MainApp:
             self.prev_ctype_list.append(tmp_ctype_l)
 
     def SaveLLoc(self):
-        for i in range(self.MainParamDict['NumOfRows']):
-            for j in range(self.MainParamDict['NumOfCols']):
-                subplot = self.SubPlotList[i][j]
-                if subplot.chartType in ('Moments', 'TotalEnergyPlot', 'OhmsLaw', 'PressureBalance'):
-                    try:
-                        if subplot.graph.legend._get_loc() != 1:
-                            subplot.SetPlotParam('legend_loc', ' '.join(str(x) for x in subplot.graph.legend._get_loc()), update_plot = False)
-                    except:
-                        pass
-                if subplot.chartType == 'SpectraPlot':
-                    try:
-                        if subplot.graph.legDelta._get_loc() != 1:
-                            subplot.SetPlotParam('PL_legend_loc', ' '.join(str(x) for x in subplot.graph.legDelta._get_loc()), update_plot = False)
-                    except:
-                        pass
-                    try:
-                        if subplot.graph.legT._get_loc() != 2:
-                            subplot.SetPlotParam('T_legend_loc', ' '.join(str(x) for x in subplot.graph.legT._get_loc()), update_plot = False)
-                    except:
-                        pass
+        for i, j in self.PanelPositions():
+            subplot = self.SubPlotList[i][j]
+            if subplot.chartType in ('Moments', 'TotalEnergyPlot', 'OhmsLaw', 'PressureBalance'):
+                try:
+                    if subplot.graph.legend._get_loc() != 1:
+                        subplot.SetPlotParam('legend_loc', ' '.join(str(x) for x in subplot.graph.legend._get_loc()), update_plot = False)
+                except:
+                    pass
+            if subplot.chartType == 'SpectraPlot':
+                try:
+                    if subplot.graph.legDelta._get_loc() != 1:
+                        subplot.SetPlotParam('PL_legend_loc', ' '.join(str(x) for x in subplot.graph.legDelta._get_loc()), update_plot = False)
+                except:
+                    pass
+                try:
+                    if subplot.graph.legT._get_loc() != 2:
+                        subplot.SetPlotParam('T_legend_loc', ' '.join(str(x) for x in subplot.graph.legT._get_loc()), update_plot = False)
+                except:
+                    pass
     def SetLLoc(self):
-        for i in range(self.MainParamDict['NumOfRows']):
-            for j in range(self.MainParamDict['NumOfCols']):
-                subplot = self.SubPlotList[i][j]
-                if subplot.draw_failed:
-                    # It has no legend to place, only an error message.
-                    continue
-                if subplot.chartType in ('Moments', 'TotalEnergyPlot', 'OhmsLaw', 'PressureBalance'):
-                    if subplot.GetPlotParam('legend_loc') != 'N/A':
-                        tmp_tup = float(subplot.GetPlotParam('legend_loc').split()[0]),float(subplot.GetPlotParam('legend_loc').split()[1])
-                        try:
-                            subplot.graph.legend._set_loc(tmp_tup)
-                        except AttributeError:
-                            pass
-                if subplot.chartType == 'SpectraPlot':
-                    if subplot.GetPlotParam('T_legend_loc') != 'N/A':
-                        tmp_tup = float(subplot.GetPlotParam('T_legend_loc').split()[0]),float(subplot.GetPlotParam('T_legend_loc').split()[1])
-                        try:
-                            subplot.graph.legT._set_loc(tmp_tup)
-                        except:
-                            pass
-                    if subplot.GetPlotParam('PL_legend_loc') != 'N/A':
-                        tmp_tup = float(subplot.GetPlotParam('PL_legend_loc').split()[0]),float(subplot.GetPlotParam('PL_legend_loc').split()[1])
-                        try:
-                            subplot.graph.legDelta._set_loc(tmp_tup)
-                        except:
-                            pass
+        for i, j in self.PanelPositions():
+            subplot = self.SubPlotList[i][j]
+            if subplot.draw_failed:
+                # It has no legend to place, only an error message.
+                continue
+            if subplot.chartType in ('Moments', 'TotalEnergyPlot', 'OhmsLaw', 'PressureBalance'):
+                if subplot.GetPlotParam('legend_loc') != 'N/A':
+                    tmp_tup = float(subplot.GetPlotParam('legend_loc').split()[0]),float(subplot.GetPlotParam('legend_loc').split()[1])
+                    try:
+                        subplot.graph.legend._set_loc(tmp_tup)
+                    except AttributeError:
+                        pass
+            if subplot.chartType == 'SpectraPlot':
+                if subplot.GetPlotParam('T_legend_loc') != 'N/A':
+                    tmp_tup = float(subplot.GetPlotParam('T_legend_loc').split()[0]),float(subplot.GetPlotParam('T_legend_loc').split()[1])
+                    try:
+                        subplot.graph.legT._set_loc(tmp_tup)
+                    except:
+                        pass
+                if subplot.GetPlotParam('PL_legend_loc') != 'N/A':
+                    tmp_tup = float(subplot.GetPlotParam('PL_legend_loc').split()[0]),float(subplot.GetPlotParam('PL_legend_loc').split()[1])
+                    try:
+                        subplot.graph.legDelta._set_loc(tmp_tup)
+                    except:
+                        pass
 
     """
     def FindCbars(self, prev = False):
@@ -3214,52 +3587,51 @@ class MainApp:
         # How far a shock-relative x zoom has to move to follow the shock.
         shock_shift = self.MainParamDict['xLimsRelative']*(self.shock_loc-self.prev_shock_loc)
 
-        for i in range(self.MainParamDict['NumOfRows']):
-            for j in range(self.MainParamDict['NumOfCols']):
-                subplot = self.SubPlotList[i][j]
-                ax = getattr(subplot.graph, 'axes', None)
-                if subplot.draw_failed or ax is None or ax not in cur_view:
-                    subplot.Changedto1D = subplot.Changedto2D = False
-                    continue
-                lims = list(view_limits(cur_view[ax]))
-                # Which of the four limits come from the user's own zoom
-                # rather than from the panel that was just drawn.
-                kept = [False, False, False, False]
-                axis_names = plot_axes.plot_axes_of(subplot.graph)
+        for i, j in self.PanelPositions():
+            subplot = self.SubPlotList[i][j]
+            ax = getattr(subplot.graph, 'axes', None)
+            if subplot.draw_failed or ax is None or ax not in cur_view:
+                subplot.Changedto1D = subplot.Changedto2D = False
+                continue
+            lims = list(view_limits(cur_view[ax]))
+            # Which of the four limits come from the user's own zoom
+            # rather than from the panel that was just drawn.
+            kept = [False, False, False, False]
+            axis_names = plot_axes.plot_axes_of(subplot.graph)
 
-                saved = saved_views.get((i, j))
-                try:
-                    prev_ctype = self.prev_ctype_list[i][j]
-                except (AttributeError, IndexError):
-                    prev_ctype = None
-                if saved is not None and prev_ctype == subplot.chartType \
-                        and saved['ctype'] == subplot.chartType \
-                        and saved['twoD'] == bool(subplot.GetPlotParam('twoD')) \
-                        and saved['axis_names'] == axis_names:
-                    # The same plot as before, so all of its zoom still applies.
-                    for n in range(4):
-                        if saved['is_changed'][n]:
-                            kept[n] = True
-                            lims[n] = saved['lims'][n]
+            saved = saved_views.get((i, j))
+            try:
+                prev_ctype = self.prev_ctype_list[i][j]
+            except (AttributeError, IndexError):
+                prev_ctype = None
+            if saved is not None and prev_ctype == subplot.chartType \
+                    and saved['ctype'] == subplot.chartType \
+                    and saved['twoD'] == bool(subplot.GetPlotParam('twoD')) \
+                    and saved['axis_names'] == axis_names:
+                # The same plot as before, so all of its zoom still applies.
+                for n in range(4):
+                    if saved['is_changed'][n]:
+                        kept[n] = True
+                        lims[n] = saved['lims'][n]
 
-                if self.ShouldLinkSpatial(subplot):
-                    # A spatial axis shows the viewport the user framed in that
-                    # coordinate, whichever panel they framed it in.
-                    for slot, axis in zip((0, 2), axis_names):
-                        if axis in spatial_view:
-                            lims[slot], lims[slot+1] = spatial_view[axis]
-                            kept[slot] = kept[slot+1] = True
-
+            if self.ShouldLinkSpatial(subplot):
+                # A spatial axis shows the viewport the user framed in that
+                # coordinate, whichever panel they framed it in.
                 for slot, axis in zip((0, 2), axis_names):
-                    if axis == 'x':
-                        for n in (slot, slot+1):
-                            if kept[n]:
-                                lims[n] += shock_shift
+                    if axis in spatial_view:
+                        lims[slot], lims[slot+1] = spatial_view[axis]
+                        kept[slot] = kept[slot+1] = True
 
-                if any(kept):
-                    ax._set_view(view_from_limits(cur_view[ax], lims, kept))
-                subplot.Changedto1D = False
-                subplot.Changedto2D = False
+            for slot, axis in zip((0, 2), axis_names):
+                if axis == 'x':
+                    for n in (slot, slot+1):
+                        if kept[n]:
+                            lims[n] += shock_shift
+
+            if any(kept):
+                ax._set_view(view_from_limits(cur_view[ax], lims, kept))
+            subplot.Changedto1D = False
+            subplot.Changedto2D = False
         self.toolbar.push_current()
 
     def RenewCanvas(self, keep_view = True, ForceRedraw = False):
@@ -3315,11 +3687,10 @@ class MainApp:
                 pass
             else:
                 state_tuple += key, self.freeze(self.MainParamDict[key])
-        for i in range(self.MainParamDict['NumOfRows']):
-            for j in range(self.MainParamDict['NumOfCols']): #add every chart's param dictionary
-                tmp_str = 'Chart' + str(i) + ',' + str(j)
-                tmp_ctype = self.SubPlotList[i][j].chartType
-                state_tuple += tmp_str, tmp_ctype, self.freeze(self.SubPlotList[i][j].PlotParamsDict[tmp_ctype])
+        for i, j in self.PanelPositions(): #add every chart's param dictionary
+            tmp_str = 'Chart' + str(i) + ',' + str(j)
+            tmp_ctype = self.SubPlotList[i][j].chartType
+            state_tuple += tmp_str, tmp_ctype, self.freeze(self.SubPlotList[i][j].PlotParamsDict[tmp_ctype])
 
         # Now save the difference of the zoom from the home view of the current plot
 
@@ -3328,7 +3699,9 @@ class MainApp:
             state_tuple += self.freeze(self.TotalEnergyTimeSteps)
         # add to the state_tuple the last modification time of all the output files:
         for key in self.PathDict.keys():
-            state_tuple += os.path.getmtime(self.PathDict[key][self.TimeStep.value-1]),
+            path = self.PathDict[key][self.TimeStep.value-1]
+            # There may be no spectra saved at this step
+            state_tuple += (os.path.getmtime(path) if path is not None else None),
 #        fname = 'iseult_img_'+ str(self.TimeStep.value).zfill(3)+'.png'
         self.StateHash = hash(state_tuple)
 #        print self.freeze(self.MainParamDict)
@@ -3361,11 +3734,10 @@ class MainApp:
         return d
 
     def ReDrawCanvas(self, keep_view = True):
-        for i in range(self.MainParamDict['NumOfRows']):
-            for j in range(self.MainParamDict['NumOfCols']):
-                subplot = self.SubPlotList[i][j]
-                if subplot is not None and hasattr(subplot, 'graph') and subplot.graph is not None:
-                    subplot.graph._in_refresh = True
+        for i, j in self.PanelPositions():
+            subplot = self.SubPlotList[i][j]
+            if subplot is not None and hasattr(subplot, 'graph') and subplot.graph is not None:
+                subplot.graph._in_refresh = True
 
         #  We need to see if the user has moved around the zoom level in python.
         # First we see if there are any views in the toolbar
@@ -3412,21 +3784,22 @@ class MainApp:
         # later panel with the same combination shares its limits with it.
         self.shared_axes = {}
         self.first_k = None
-        for i in range(self.MainParamDict['NumOfRows']):
-            for j in range(self.MainParamDict['NumOfCols']):
+        for i, j in self.PanelPositions():
 
-                # First handle the axes sharing
-                if self.SubPlotList[i][j].chartType == 'FFTPlots':
-                    # The plot type is a spectral plot, which has no spatial dim
-                    if self.first_k is None:
-                        self.first_k = (i,j)
+            # First handle the axes sharing
+            if self.SubPlotList[i][j].chartType == 'FFTPlots':
+                # The plot type is a spectral plot, which has no spatial dim
+                if self.first_k is None:
+                    self.first_k = (i,j)
 
-                # Now... We can draw the graph. A panel that fails shows why in
-                # its own cell; the others are drawn as if nothing happened.
-                self.SubPlotList[i][j].DrawGraphSafely()
+            # Now... We can draw the graph. A panel that fails shows why in
+            # its own cell; the others are drawn as if nothing happened.
+            if self.SubPlotList[i][j].DrawGraphSafely() \
+                    and self.SubPlotList[i][j].chartType not in ['SpectraPlot', 'FFTPlots', 'TotalEnergyPlot']:
+                plot_axes.apply_origin(self.SubPlotList[i][j].graph)
 
-                # ... and let the panels drawn after it share its limits.
-                self.RegisterSharedAxes((i,j))
+            # ... and let the panels drawn after it share its limits.
+            self.RegisterSharedAxes((i,j))
 
         if self.MainParamDict['ShowTitle']:
             tmpstr = self.PathDict['Prtl'][self.TimeStep.value-1].suffix
@@ -3445,19 +3818,20 @@ class MainApp:
         self.phase_plot_list = []
         self.spectral_plot_list = []
 
-        for i in range(self.MainParamDict['NumOfRows']):
-            for j in range(self.MainParamDict['NumOfCols']):
-                if self.SubPlotList[i][j].draw_failed:
-                    # A panel that did not draw has no lines to write to.
-                    continue
-                if self.SubPlotList[i][j].chartType =='PhasePlot' or self.SubPlotList[i][j].chartType =='EnergyPlot':
-                    # The integration region is a range in x drawn as vertical
-                    # lines, so it only goes on panels with x running horizontally.
-                    if self.SubPlotList[i][j].GetPlotParam('show_int_region') \
-                            and plot_axes.marker_orientation(self.SubPlotList[i][j].graph, 'x') == 'v':
-                        self.phase_plot_list.append([i,j])
-                if self.SubPlotList[i][j].chartType =='SpectraPlot':
-                    self.spectral_plot_list.append([i,j])
+        for i, j in self.PanelPositions():
+            if self.SubPlotList[i][j].draw_failed:
+                # A panel that did not draw has no lines to write to.
+                continue
+            if self.SubPlotList[i][j].chartType =='PhasePlot' or self.SubPlotList[i][j].chartType =='EnergyPlot':
+                # The integration region is a range in x drawn as vertical
+                # lines, so it only goes on panels with x running horizontally.
+                if self.SubPlotList[i][j].GetPlotParam('show_int_region') \
+                        and plot_axes.marker_orientation(self.SubPlotList[i][j].graph, 'x') == 'v':
+                    self.phase_plot_list.append([i,j])
+            # Spectra binned from particles are not taken over an x range.
+            if self.SubPlotList[i][j].chartType =='SpectraPlot' \
+                    and self.SubPlotList[i][j].graph.uses_int_region():
+                self.spectral_plot_list.append([i,j])
 
         for pos in self.phase_plot_list:
             if self.SubPlotList[pos[0]][pos[1]].draw_failed:
@@ -3501,27 +3875,28 @@ class MainApp:
                         # Choose the right dashes pattern
                         self.SubPlotList[pos[0]][pos[1]].graph.IntRegionLines[-1].set_dashes(self.dashes_options[k])
 
+        self.DrawLineoutCuts()
+
         # Synchronously refresh vectors on all active subplots
         import vector_arrows
-        for i in range(self.MainParamDict['NumOfRows']):
-            for col in range(self.MainParamDict['NumOfCols']):
-                subplot = self.SubPlotList[i][col]
-                if subplot is not None and hasattr(subplot, 'graph') and subplot.graph is not None \
-                        and not subplot.draw_failed:
-                    g = subplot.graph
-                    if subplot.chartType in ['FieldsPlot', 'DensityPlot']:
-                        if hasattr(g, 'GetPlotParam') and g.GetPlotParam("show_vectors"):
-                            if hasattr(g, 'c_omp') and hasattr(g, 'istep'):
-                                vector_arrows.refresh_vectors(g)
+        for i, col in self.PanelPositions():
+            subplot = self.SubPlotList[i][col]
+            if subplot is not None and hasattr(subplot, 'graph') and subplot.graph is not None \
+                    and not subplot.draw_failed:
+                g = subplot.graph
+                if subplot.chartType in ['FieldsPlot', 'DensityPlot']:
+                    if hasattr(g, 'GetPlotParam') and g.GetPlotParam("show_vectors"):
+                        if hasattr(g, 'c_omp') and hasattr(g, 'istep'):
+                            vector_arrows.refresh_vectors(g)
 
         # Reset _in_refresh flag to False
-        for i in range(self.MainParamDict['NumOfRows']):
-            for col in range(self.MainParamDict['NumOfCols']):
-                subplot = self.SubPlotList[i][col]
-                if subplot is not None and hasattr(subplot, 'graph') and subplot.graph is not None:
-                    subplot.graph._in_refresh = False
+        for i, col in self.PanelPositions():
+            subplot = self.SubPlotList[i][col]
+            if subplot is not None and hasattr(subplot, 'graph') and subplot.graph is not None:
+                subplot.graph._in_refresh = False
 
-        self.AlignSharedAxes()
+        theme.style_colorbars(self.cbarList)
+        self.LayoutPanels(measure = True)
         # Drawn once Tk is idle, so that any other changes made in response to
         # the same events are drawn along with these rather than each costing
         # a full render. Anything that needs the pixels now (saving a frame,
@@ -3534,11 +3909,10 @@ class MainApp:
 
 
     def RefreshCanvas(self, keep_view = True):
-        for i in range(self.MainParamDict['NumOfRows']):
-            for j in range(self.MainParamDict['NumOfCols']):
-                subplot = self.SubPlotList[i][j]
-                if subplot is not None and hasattr(subplot, 'graph') and subplot.graph is not None:
-                    subplot.graph._in_refresh = True
+        for i, j in self.PanelPositions():
+            subplot = self.SubPlotList[i][j]
+            if subplot is not None and hasattr(subplot, 'graph') and subplot.graph is not None:
+                subplot.graph._in_refresh = True
 
         #  We need to see if the user has moved around the zoom level in python.
         # First we see if there are any views in the toolbar
@@ -3567,10 +3941,15 @@ class MainApp:
         # By design, which panel owns each shared axis cannot change if the
         # graph is being refreshed. Any call that would require this needs a redraw
         # Now we refresh the graph.
-        for i in range(self.MainParamDict['NumOfRows']):
-            for j in range(self.MainParamDict['NumOfCols']):
-
-                self.SubPlotList[i][j].RefreshGraphSafely()
+        recovered = False
+        for i, j in self.PanelPositions():
+            subplot = self.SubPlotList[i][j]
+            subplot.RefreshGraphSafely()
+            # A panel showing that an earlier step failed to load has none of
+            # its own artists to refresh, so it needs a full redraw now it loads.
+            recovered |= subplot.failed_on_load and subplot.load_error is None
+        if recovered:
+            self.after(0, lambda: self.RenewCanvas(ForceRedraw = True))
 
         if self.MainParamDict['ShowTitle']:
             tmpstr = self.PathDict['Prtl'][self.TimeStep.value-1].suffix
@@ -3614,27 +3993,29 @@ class MainApp:
                         [min(self.SubPlotList[spos[0]][spos[1]].graph.e_right_loc, self.SubPlotList[pos[0]][pos[1]].graph.xmax+1),
                         min(self.SubPlotList[spos[0]][spos[1]].graph.e_right_loc, self.SubPlotList[pos[0]][pos[1]].graph.xmax-1)])
                         i+=1
+        self.DrawLineoutCuts()
+
         # Synchronously refresh vectors on all active subplots
         import vector_arrows
-        for i in range(self.MainParamDict['NumOfRows']):
-            for col in range(self.MainParamDict['NumOfCols']):
-                subplot = self.SubPlotList[i][col]
-                if subplot is not None and hasattr(subplot, 'graph') and subplot.graph is not None \
-                        and not subplot.draw_failed:
-                    g = subplot.graph
-                    if subplot.chartType in ['FieldsPlot', 'DensityPlot']:
-                        if hasattr(g, 'GetPlotParam') and g.GetPlotParam("show_vectors"):
-                            if hasattr(g, 'c_omp') and hasattr(g, 'istep'):
-                                vector_arrows.refresh_vectors(g)
+        for i, col in self.PanelPositions():
+            subplot = self.SubPlotList[i][col]
+            if subplot is not None and hasattr(subplot, 'graph') and subplot.graph is not None \
+                    and not subplot.draw_failed:
+                g = subplot.graph
+                if subplot.chartType in ['FieldsPlot', 'DensityPlot']:
+                    if hasattr(g, 'GetPlotParam') and g.GetPlotParam("show_vectors"):
+                        if hasattr(g, 'c_omp') and hasattr(g, 'istep'):
+                            vector_arrows.refresh_vectors(g)
 
         # Reset _in_refresh flag to False
-        for i in range(self.MainParamDict['NumOfRows']):
-            for col in range(self.MainParamDict['NumOfCols']):
-                subplot = self.SubPlotList[i][col]
-                if subplot is not None and hasattr(subplot, 'graph') and subplot.graph is not None:
-                    subplot.graph._in_refresh = False
+        for i, col in self.PanelPositions():
+            subplot = self.SubPlotList[i][col]
+            if subplot is not None and hasattr(subplot, 'graph') and subplot.graph is not None:
+                subplot.graph._in_refresh = False
 
-        self.AlignSharedAxes()
+        theme.style_colorbars(self.cbarList)
+        # Measuring the labels is too slow to do on every step of playback
+        self.LayoutPanels(measure = not self.playbackbar.playPressed)
         # Drawn once Tk is idle; see ReDrawCanvas.
         self.canvas.draw_idle()
 
@@ -3796,20 +4177,103 @@ class MainApp:
         rules as the limit sharing, so a group is exactly the set of panels
         that are meant to line up with one another.'''
         groups = {}
-        for i in range(self.MainParamDict['NumOfRows']):
-            for j in range(self.MainParamDict['NumOfCols']):
-                subplot = self.SubPlotList[i][j]
-                if not self.ShouldLinkSpatial(subplot):
-                    continue
-                graph = subplot.graph
-                if getattr(graph, 'axes', None) is None:
-                    continue
-                horiz, vert = plot_axes.plot_axes_of(graph)
-                if horiz is not None:
-                    groups.setdefault(('horiz', horiz), []).append(graph)
-                if vert is not None:
-                    groups.setdefault(('vert', vert), []).append(graph)
+        for i, j in self.PanelPositions():
+            subplot = self.SubPlotList[i][j]
+            if not self.ShouldLinkSpatial(subplot):
+                continue
+            graph = subplot.graph
+            if getattr(graph, 'axes', None) is None:
+                continue
+            horiz, vert = plot_axes.plot_axes_of(graph)
+            if horiz is not None:
+                groups.setdefault(('horiz', horiz), []).append(graph)
+            if vert is not None:
+                groups.setdefault(('vert', vert), []).append(graph)
         return groups
+
+    def LayoutPanels(self, measure = False):
+        '''Size every panel and put its colorbar flush against it.
+
+        Each panel starts from its grid cell, made narrower by the room the
+        widest colorbar's labels need (the same for every panel, so shared
+        coordinates keep the same scale; see colorbar_layout). The panels
+        are then lined up by AlignSharedAxes, and last each colorbar is
+        placed against the box its panel ended up drawn in.
+
+        Measuring the labels takes a good fraction of a draw, so it is only
+        done when `measure` is set, or the figure has changed size since it
+        was last done; otherwise the room found then is used again.'''
+        subplots = [sp for sp in self._drawn_subplots()
+                    if getattr(sp.graph, 'axes', None) is not None
+                    and sp.graph.axes.get_subplotspec() is not None]
+        if not subplots:
+            return
+        vertical = not self.MainParamDict['HorizontalCbars']
+        renderer = self.canvas.get_renderer()
+
+        def colorbar_of(graph):
+            cax = getattr(graph, 'axC', None)
+            if cax is None or not cax.get_visible() or cax.figure is not self.f:
+                return None
+            return cax
+
+        full = {id(sp): sp.graph.axes.get_subplotspec().get_position(self.f) for sp in subplots}
+        size = tuple(colorbar_layout.fig_size_px(self.f))
+        cached = getattr(self, '_layout_reserve', None)
+        if cached is not None and cached[0] == (size, vertical) and not measure:
+            reserve = cached[1]
+        elif not vertical:
+            reserve = 0.0
+        else:
+            _, _, lefts, _ = self.gs0.get_grid_positions(self.f)
+            width_px, _ = colorbar_layout.fig_size_px(self.f)
+            layout = self.PanelLayout()
+
+            def columns(sp):
+                rect = layout.rect(tuple(sp.pos))
+                if rect is None:
+                    return sp.pos[1], sp.pos[1]
+                return rect[1], rect[1] + rect[3] - 1
+
+            # Where the labels on the left of each column's panels begin, for
+            # the columns just right of a colorbar
+            after_cbar = {columns(sp)[1] + 1 for sp in subplots if colorbar_of(sp.graph) is not None}
+            column_starts = {}
+            for sp in subplots:
+                first_col, _ = columns(sp)
+                if first_col not in after_cbar:
+                    continue
+                start = full[id(sp)].x0 - colorbar_layout.left_overflow(sp.graph.axes, renderer) / width_px
+                column_starts[first_col] = min(start, column_starts.get(first_col, start))
+
+            entries = []
+            for sp in subplots:
+                cax = colorbar_of(sp.graph)
+                if cax is None:
+                    continue
+                _, last_col = columns(sp)
+                limit = colorbar_layout.right_limit(lefts, last_col, column_starts, width_px)
+                entries.append((full[id(sp)], cax, limit))
+            reserve = colorbar_layout.colorbar_reserve(self.f, renderer, entries)
+        self._layout_reserve = ((size, vertical), reserve)
+
+        for sp in subplots:
+            sp.graph.axes.set_position(colorbar_layout.shrink_right(full[id(sp)], reserve))
+
+        self.AlignSharedAxes()
+
+        for sp in subplots:
+            cax = colorbar_of(sp.graph)
+            if cax is None:
+                continue
+            labels_px = 0.0
+            if not vertical:
+                # The room for the labels under a horizontal colorbar, kept
+                # on the colorbar until it is next measured
+                if measure or not hasattr(cax, '_iseult_labels_px'):
+                    cax._iseult_labels_px = colorbar_layout.label_overflow(cax, renderer, False)
+                labels_px = cax._iseult_labels_px
+            colorbar_layout.place_colorbar(sp.graph.axes, cax, vertical, self.f, labels_px)
 
     def AlignSharedAxes(self):
         '''Give panels that show the same physical coordinate the same scale.
@@ -3833,12 +4297,8 @@ class MainApp:
             # Every box is the full grid cell, so the scales already match.
             return
 
-        # Start from the untouched grid cells so that repeated calls do not
-        # shrink the panels a little further each time.
-        for graph in all_graphs:
-            spec = graph.axes.get_subplotspec()
-            if spec is not None:
-                graph.axes.set_position(spec.get_position(self.f))
+        # LayoutPanels has put every panel back to its full box, so repeated
+        # calls do not shrink the panels a little further each time.
         # Work out the aspect-locked boxes the way drawing the figure would,
         # without paying for laying out every tick and label to do it.
         for graph in all_graphs:
@@ -3869,24 +4329,19 @@ class MainApp:
         the plot's own x and y limits, which may be swapped by a rotation.'''
         if not hasattr(self, 'SubPlotList') or self.SubPlotList is None:
             return None
-        for i in range(self.MainParamDict['NumOfRows']):
-            if i >= len(self.SubPlotList):
+        for i, j in self.PanelPositions():
+            subplot = self.SubPlotList[i][j]
+            if subplot.draw_failed:
+                # Its axes hold an error message, not a region of the domain.
                 continue
-            for j in range(self.MainParamDict['NumOfCols']):
-                if j >= len(self.SubPlotList[i]):
-                    continue
-                subplot = self.SubPlotList[i][j]
-                if subplot.draw_failed:
-                    # Its axes hold an error message, not a region of the domain.
-                    continue
-                if subplot.chartType in ['FieldsPlot', 'DensityPlot', 'MagPlots', 'Moments']:
-                    if subplot.graph and subplot.graph.GetPlotParam('twoD'):
-                        if hasattr(subplot.graph, 'axes') and subplot.graph.axes is not None:
-                            horiz, vert = plot_axes.plot_axes_of(subplot.graph)
-                            xlim = subplot.graph.axes.get_xlim()
-                            ylim = subplot.graph.axes.get_ylim()
-                            return ((horiz, min(xlim), max(xlim)),
-                                    (vert, min(ylim), max(ylim)))
+            if subplot.chartType in ['FieldsPlot', 'DensityPlot', 'MagPlots', 'Moments']:
+                if subplot.graph and subplot.graph.GetPlotParam('twoD'):
+                    if hasattr(subplot.graph, 'axes') and subplot.graph.axes is not None:
+                        horiz, vert = plot_axes.plot_axes_of(subplot.graph)
+                        xlim = subplot.graph.axes.get_xlim()
+                        ylim = subplot.graph.axes.get_ylim()
+                        return ((horiz, min(xlim), max(xlim)),
+                                (vert, min(ylim), max(ylim)))
         return None
 
     def RecordLineoutViewport(self):
@@ -3897,23 +4352,40 @@ class MainApp:
         may be the whole domain again until the view is restored.'''
         self.lineout_viewport = None if self.NewDirectory else self.get_active_viewport()
 
+    def lineout_axes(self):
+        '''The axes the panels take 1D lineouts along, across the 2D viewport.'''
+        axes = set()
+        for subplot in self._drawn_subplots():
+            if subplot.chartType == 'FFTPlots':
+                axes.add('x')
+            elif subplot.chartType in ('OhmsLaw', 'PressureBalance'):
+                axes.add(plot_axes.plot_axis_name(subplot.graph))
+            elif subplot.chartType in ('FieldsPlot', 'DensityPlot', 'MagPlots') \
+                    and not subplot.graph.GetPlotParam('twoD'):
+                axes.add(plot_axes.plot_axis_name(subplot.graph))
+        return axes
+
     def has_lineouts(self):
         '''Whether any panel takes a 1D lineout across the 2D viewport.'''
-        for i in range(self.MainParamDict['NumOfRows']):
-            if i >= len(self.SubPlotList):
+        return bool(self.lineout_axes())
+
+    def _drawn_subplots(self):
+        '''The subplots on screen that drew without failing.'''
+        for i, j in self.PanelPositions():
+            subplot = self.SubPlotList[i][j]
+            if subplot is not None and not subplot.draw_failed and subplot.graph:
+                yield subplot
+
+    def DrawLineoutCuts(self):
+        '''Mark on each 2D spatial panel where the 1D lineouts are cut.'''
+        lineouts = self.lineout_axes() if self.MainParamDict['ShowLineoutCut'] else set()
+        for subplot in self._drawn_subplots():
+            graph = subplot.graph
+            if subplot.chartType not in ('FieldsPlot', 'DensityPlot', 'MagPlots', 'Moments') \
+                    or getattr(graph, 'axes', None) is None:
                 continue
-            for j in range(self.MainParamDict['NumOfCols']):
-                if j >= len(self.SubPlotList[i]):
-                    continue
-                subplot = self.SubPlotList[i][j]
-                if subplot.draw_failed or not subplot.graph:
-                    continue
-                if subplot.chartType in ('OhmsLaw', 'PressureBalance', 'FFTPlots'):
-                    return True
-                if subplot.chartType in ('FieldsPlot', 'DensityPlot', 'MagPlots') \
-                        and not subplot.graph.GetPlotParam('twoD'):
-                    return True
-        return False
+            two_d = graph.GetPlotParam('twoD')
+            plot_axes.show_lineout_cuts(graph, plot_axes.lineout_cuts(graph, lineouts) if two_d else [])
 
     def is_viewport_zoomed(self):
         '''Whether the user has zoomed into any spatial coordinate.'''
@@ -3933,10 +4405,17 @@ class MainApp:
         self._aligning = True
         try:
             before = [ax.get_position().bounds for ax in self.f.axes]
-            self.AlignSharedAxes()
+            self.LayoutPanels()
             after = [ax.get_position().bounds for ax in self.f.axes]
-            if not np.allclose(before, after, atol=1e-6):
+            # Laying out again after the redraw this asks for could, in
+            # principle, move a colorbar back if its labels changed with its
+            # size; one follow-up redraw is enough, and stops any back and forth.
+            moved = not np.allclose(before, after, atol=1e-4)
+            if moved and not getattr(self, '_relayout_pending', False):
+                self._relayout_pending = True
                 self.canvas.draw_idle()
+            else:
+                self._relayout_pending = False
         except Exception:
             pass
         finally:
@@ -3956,19 +4435,14 @@ class MainApp:
         # Check if there is any PhasePlot with filter_by_viewport enabled
         has_viewport_phase_plot = False
         if hasattr(self, 'SubPlotList') and self.SubPlotList is not None:
-            for i in range(self.MainParamDict['NumOfRows']):
-                if i >= len(self.SubPlotList):
-                    continue
-                for j in range(self.MainParamDict['NumOfCols']):
-                    if j >= len(self.SubPlotList[i]):
+            for i, j in self.PanelPositions():
+                subplot = self.SubPlotList[i][j]
+                if subplot.chartType in ['PhasePlot', 'Moments', 'SpectraPlot'] and subplot.graph:
+                    if subplot.chartType == 'SpectraPlot' and not subplot.graph.from_particles():
                         continue
-                    subplot = self.SubPlotList[i][j]
-                    if subplot.chartType in ['PhasePlot', 'Moments'] and subplot.graph:
-                        if subplot.graph.GetPlotParam('filter_by_viewport'):
-                            has_viewport_phase_plot = True
-                            break
-                if has_viewport_phase_plot:
-                    break
+                    if subplot.graph.GetPlotParam('filter_by_viewport'):
+                        has_viewport_phase_plot = True
+                        break
 
         # Get current active viewport
         viewport = self.get_active_viewport()
@@ -3980,7 +4454,8 @@ class MainApp:
         if has_viewport_phase_plot and \
                 (not hasattr(self, 'last_phase_viewport') or self.last_phase_viewport != viewport):
             self.RenewCanvas(keep_view=True)
-        elif getattr(self, 'lineout_viewport', None) != viewport and self.has_lineouts():
+        elif getattr(self, 'lineout_viewport', None) != viewport and self.has_lineouts() \
+                and plot_axes.lineout_mode(self) != plot_axes.LINEOUT_AT_POSITION:
             self.RenewCanvas(keep_view=True)
 
     def onclick(self, event):
@@ -4013,8 +4488,13 @@ class MainApp:
         col_array = np.sort(np.append(sub_plots[2], sub_plots[3]))
         i = int((len(row_array)-row_array.searchsorted(y_loc))/2)
         j = int(col_array.searchsorted(x_loc)//2)
+        i = min(max(i, 0), self.MainParamDict['NumOfRows'] - 1)
+        j = min(max(j, 0), self.MainParamDict['NumOfCols'] - 1)
 
-        self.SubPlotList[i][j].OpenSubplotSettings()
+        # The cell may be part of a panel spanning several, or empty
+        owner = self.PanelLayout().owner((i, j))
+        if owner is not None:
+            self.SubPlotList[owner[0]][owner[1]].OpenSubplotSettings()
 
     def shock_finder(self):
         '''The main idea of the shock finder, is we go to the last timestep
@@ -4170,7 +4650,7 @@ def runMe(cmd_args):
     qapp = Tk.ensure_app()
     qapp.setApplicationName('Iseult')
     # A flat style with no animations: quick to draw, and cheap to send over VNC
-    qapp.setStyle('Fusion')
+    theme.install(qapp)
     for effect in (Qt.UI_AnimateMenu, Qt.UI_FadeMenu, Qt.UI_AnimateCombo,
                    Qt.UI_AnimateTooltip, Qt.UI_FadeTooltip, Qt.UI_AnimateToolBox):
         qapp.setEffectEnabled(effect, False)

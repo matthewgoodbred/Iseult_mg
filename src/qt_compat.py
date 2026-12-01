@@ -239,6 +239,24 @@ def _color(name):
     return str(name)
 
 
+def _is_gray(name):
+    return re.fullmatch(r'gr[ae]y(\d{1,3})?', str(name).strip().lower()) is not None
+
+
+def _set_foreground(qw, name):
+    '''Colour a widget's text. A grey is how the panes mark secondary text
+    (hints, read-outs); it is given the theme's muted colour instead, through
+    the stylesheet, so it reads on a light or a dark theme alike.'''
+    if _is_gray(name):
+        qw.setStyleSheet('')
+        qw.setProperty('hint', True)
+    else:
+        qw.setProperty('hint', False)
+        qw.setStyleSheet('color: %s;' % _color(name))
+    qw.style().unpolish(qw)
+    qw.style().polish(qw)
+
+
 def _pad(padding):
     if padding is None:
         return (0, 0, 0, 0)
@@ -338,7 +356,7 @@ class Widget:
         if 'text' in kw and hasattr(self.qw, 'setText'):
             self.qw.setText(_mnemonic_safe(kw['text']))
         if 'foreground' in kw:
-            self.qw.setStyleSheet('color: %s;' % _color(kw['foreground']))
+            _set_foreground(self.qw, kw['foreground'])
 
     def state(self, statespec=None):
         if statespec:
@@ -578,7 +596,7 @@ class Label(Widget):
         Widget.__init__(self, master, QtWidgets.QLabel(self._text(text)))
         self.qw.setTextInteractionFlags(Qt.NoTextInteraction)
         if foreground is not None:
-            self.qw.setStyleSheet('color: %s;' % _color(foreground))
+            _set_foreground(self.qw, foreground)
         self._wrap = None
         if wraplength:
             self._set_wrap(int(wraplength))

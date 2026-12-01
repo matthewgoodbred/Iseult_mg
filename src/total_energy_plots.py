@@ -2,6 +2,7 @@
 import qt_compat as Tk
 from qt_compat import ttk
 import matplotlib
+import theme
 import numpy as np
 import numpy.ma as ma
 import new_cmaps
@@ -79,10 +80,10 @@ class TotEnergyPanel:
         refresh, that should be much much faster.'''
 
         # Set the tick color
-        tick_color = 'black'
+        tick_color = theme.fg()
 
         # Create a gridspec to handle spacing better
-        self.gs = gridspec.GridSpecFromSubplotSpec(100,100, subplot_spec = self.parent.gs0[self.FigWrap.pos])
+        self.gs = gridspec.GridSpecFromSubplotSpec(100,100, subplot_spec = self.parent.CellSpec(self.FigWrap.pos))
         self.axes = self.figure.add_subplot(self.gs[self.parent.axes_extent[0]:self.parent.axes_extent[1], self.parent.axes_extent[2]:self.parent.axes_extent[3]])
 
         self.prtlcolor = new_cmaps.cmaps[self.parent.MainParamDict['ColorMap']](0.2)
@@ -136,14 +137,14 @@ class TotEnergyPanel:
 
 
         self.cur_time = self.axes.axvline(self.time, linewidth = 1.5, linestyle = '--',
-                                          color = 'k', alpha = .4,
+                                          color = theme.fg(), alpha = .4,
                                           visible = self.GetPlotParam('show_current_time'))
 
 
         if int(matplotlib.__version__[0]) < 2:
             self.axes.set_axis_bgcolor(self.GetPlotParam('face_color'))
         else:
-            self.axes.set_facecolor(self.GetPlotParam('face_color'))
+            self.axes.set_facecolor(theme.axes_face(self.GetPlotParam('face_color')))
 
         self.axes.tick_params(labelsize = self.parent.MainParamDict['NumFontSize'], color=tick_color)
 
@@ -223,8 +224,8 @@ class TotEnergyPanel:
             tmp_tup = float(self.GetPlotParam('legend_loc').split()[0]),float(self.GetPlotParam('legend_loc').split()[1])
             self.legend._set_loc(tmp_tup)
 
-        self.axes.set_xlabel(r'$t\ \  [\omega^{-1}_{pe}]$', labelpad = self.parent.MainParamDict['xLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
-        self.axes.set_ylabel('Energy [arb. unit]', labelpad = self.parent.MainParamDict['yLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
+        self.axes.set_xlabel(r'$t\ \  [\omega^{-1}_{pe}]$', labelpad = self.parent.MainParamDict['xLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
+        self.axes.set_ylabel('Energy [arb. unit]', labelpad = self.parent.MainParamDict['yLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
 
     def refresh(self):
 

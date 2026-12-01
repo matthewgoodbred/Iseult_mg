@@ -2,6 +2,7 @@
 import qt_compat as Tk
 from qt_compat import ttk
 import matplotlib
+import theme
 import numpy as np
 import new_cmaps
 import matplotlib.colors as mcolors
@@ -100,37 +101,37 @@ class PhasePanel:
             # We need to show the integration region.
 
             # Look for all the spectra plots and plot the lines.
-            for i in range(self.parent.MainParamDict['NumOfRows']):
-                for j in range(self.parent.MainParamDict['NumOfCols']):
-                    if self.parent.SubPlotList[i][j].chartType == 'SpectraPlot':
-                        k = min(self.parent.SubPlotList[i][j].graph.spect_num, len(self.parent.dashes_options)-1)
-                        # figure out if we are as ion phase diagram or an electron one
-                        if self.GetPlotParam('prtl_type') == 0:
-                            # Append the left line to the list
-                            self.IntRegionLines.append(self.axes.axvline(
-                            max(self.parent.SubPlotList[i][j].graph.i_left_loc, self.xmin+1),
-                            linewidth = 1.5, linestyle = '-', color = self.energy_color))
-                            # Choose the right dashes pattern
-                            self.IntRegionLines[-1].set_dashes(self.parent.dashes_options[k])
-                            # Append the left line to the list
-                            self.IntRegionLines.append(self.axes.axvline(
-                            min(self.parent.SubPlotList[i][j].graph.i_right_loc, self.xmax-1),
-                            linewidth = 1.5, linestyle = '-', color = self.energy_color))
-                            # Choose the right dashes pattern
-                            self.IntRegionLines[-1].set_dashes(self.parent.dashes_options[k])
-                        else:
-                            # Append the left line to the list
-                            self.IntRegionLines.append(self.axes.axvline(
-                            max(self.parent.SubPlotList[i][j].graph.e_left_loc, self.xmin+1),
-                            linewidth = 1.5, linestyle = '-', color = self.energy_color))
-                            # Choose the right dashes pattern
-                            self.IntRegionLines[-1].set_dashes(self.parent.dashes_options[k])
-                            # Append the left line to the list
-                            self.IntRegionLines.append(self.axes.axvline(
-                            min(self.parent.SubPlotList[i][j].graph.e_right_loc, self.xmax-1),
-                            linewidth = 1.5, linestyle = '-', color = self.energy_color))
-                            # Choose the right dashes pattern
-                            self.IntRegionLines[-1].set_dashes(self.parent.dashes_options[k])
+            for i, j in self.parent.PanelPositions():
+                if self.parent.SubPlotList[i][j].chartType == 'SpectraPlot' \
+                        and self.parent.SubPlotList[i][j].graph.uses_int_region():
+                    k = min(self.parent.SubPlotList[i][j].graph.spect_num, len(self.parent.dashes_options)-1)
+                    # figure out if we are as ion phase diagram or an electron one
+                    if self.GetPlotParam('prtl_type') == 0:
+                        # Append the left line to the list
+                        self.IntRegionLines.append(self.axes.axvline(
+                        max(self.parent.SubPlotList[i][j].graph.i_left_loc, self.xmin+1),
+                        linewidth = 1.5, linestyle = '-', color = self.energy_color))
+                        # Choose the right dashes pattern
+                        self.IntRegionLines[-1].set_dashes(self.parent.dashes_options[k])
+                        # Append the left line to the list
+                        self.IntRegionLines.append(self.axes.axvline(
+                        min(self.parent.SubPlotList[i][j].graph.i_right_loc, self.xmax-1),
+                        linewidth = 1.5, linestyle = '-', color = self.energy_color))
+                        # Choose the right dashes pattern
+                        self.IntRegionLines[-1].set_dashes(self.parent.dashes_options[k])
+                    else:
+                        # Append the left line to the list
+                        self.IntRegionLines.append(self.axes.axvline(
+                        max(self.parent.SubPlotList[i][j].graph.e_left_loc, self.xmin+1),
+                        linewidth = 1.5, linestyle = '-', color = self.energy_color))
+                        # Choose the right dashes pattern
+                        self.IntRegionLines[-1].set_dashes(self.parent.dashes_options[k])
+                        # Append the left line to the list
+                        self.IntRegionLines.append(self.axes.axvline(
+                        min(self.parent.SubPlotList[i][j].graph.e_right_loc, self.xmax-1),
+                        linewidth = 1.5, linestyle = '-', color = self.energy_color))
+                        # Choose the right dashes pattern
+                        self.IntRegionLines[-1].set_dashes(self.parent.dashes_options[k])
 
         # CLOSES IF. NOW IF WE TURN OFF THE INTEGRATION REGIONS, we have to delete all the lines.
         else:
@@ -269,6 +270,11 @@ class PhasePanel:
         h_values = quantities(self.horiz)
         v_values = quantities(self.vert)
 
+        if np.shape(h_values) != np.shape(v_values):
+            # A dataset missing from the file is loaded as a short stand-in.
+            raise ValueError(f'{self.horiz} and {self.vert} have different numbers of particles '
+                             f'({np.size(h_values)} and {np.size(v_values)}); the particle file '
+                             'may be incomplete or damaged.')
         in_range = np.isfinite(h_values) & np.isfinite(v_values)
 
         if self.GetPlotParam('set_E_min') or self.GetPlotParam('set_E_max'):
@@ -356,7 +362,7 @@ class PhasePanel:
 
 
         if self.GetPlotParam('masked'):
-            self.tick_color = 'k'
+            self.tick_color = theme.fg()
         else:
             self.tick_color = 'white'
 
@@ -369,7 +375,7 @@ class PhasePanel:
             self.clim[1] = 10**self.GetPlotParam('v_max')
 
 
-        self.gs = gridspec.GridSpecFromSubplotSpec(100,100, subplot_spec = self.parent.gs0[self.FigWrap.pos])#, bottom=0.2,left=0.1,right=0.95, top = 0.95)
+        self.gs = gridspec.GridSpecFromSubplotSpec(100,100, subplot_spec = self.parent.CellSpec(self.FigWrap.pos))#, bottom=0.2,left=0.1,right=0.95, top = 0.95)
 
         # A phase plot only shares the axes that are positions.
         share_x_ax, share_y_ax = self.parent.GetSharedAxes(self.FigWrap.pos)
@@ -441,10 +447,10 @@ class PhasePanel:
         if int(matplotlib.__version__[0]) < 2:
             self.axes.set_axis_bgcolor(self.GetPlotParam('face_color'))
         else:
-            self.axes.set_facecolor(self.GetPlotParam('face_color'))
+            self.axes.set_facecolor(theme.axes_face(self.GetPlotParam('face_color')))
         self.axes.tick_params(labelsize = self.parent.MainParamDict['NumFontSize'], color=self.tick_color)
-        self.axes.set_xlabel(self.x_label, labelpad = self.parent.MainParamDict['xLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
-        self.axes.set_ylabel(self.y_label, labelpad = self.parent.MainParamDict['yLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
+        self.axes.set_xlabel(self.x_label, labelpad = self.parent.MainParamDict['xLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
+        self.axes.set_ylabel(self.y_label, labelpad = self.parent.MainParamDict['yLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
 
         self.refresh()
 
@@ -482,8 +488,8 @@ class PhasePanel:
             plot_axes.move_marker_line(self, self.shock_line, 'x', self.parent.shock_loc)
 
         self.UpdateLabelsandColors()
-        self.axes.set_xlabel(self.x_label, labelpad = self.parent.MainParamDict['xLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
-        self.axes.set_ylabel(self.y_label, labelpad = self.parent.MainParamDict['yLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
+        self.axes.set_xlabel(self.x_label, labelpad = self.parent.MainParamDict['xLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
+        self.axes.set_ylabel(self.y_label, labelpad = self.parent.MainParamDict['yLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
 
         # A position follows the limits set in the main window when the
         # spatial axes are linked. The vertical limits set in this panel's
@@ -881,7 +887,7 @@ class PhaseSettings(Tk.Toplevel):
         else:
             self.parent.SetPlotParam('prtl_type', self.pvar.get(), update_plot =  False)
             self.parent.UpdateLabelsandColors()
-            self.parent.axes.set_ylabel(self.parent.y_label, labelpad = self.parent.parent.MainParamDict['yLabelPad'], color = 'black', size = self.parent.parent.MainParamDict['AxLabelSize'])
+            self.parent.axes.set_ylabel(self.parent.y_label, labelpad = self.parent.parent.MainParamDict['yLabelPad'], color = theme.fg(), size = self.parent.parent.MainParamDict['AxLabelSize'])
             self.parent.SetPlotParam('prtl_type', self.pvar.get())
 
     def SymmetricHandler(self, *args):

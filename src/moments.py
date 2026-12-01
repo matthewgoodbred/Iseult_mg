@@ -4,6 +4,7 @@ import time
 import qt_compat as Tk
 from qt_compat import ttk
 import matplotlib
+import theme
 import numpy as np
 import new_cmaps
 from new_cnorms import PowerNormWithNeg, PowerNormFunc
@@ -574,10 +575,10 @@ class  MomentsPanel:
         refresh, that should be much much faster.'''
 
         # Set the tick color
-        tick_color = 'black'
+        tick_color = theme.fg()
 
         # Create a gridspec to handle spacing better
-        self.gs = gridspec.GridSpecFromSubplotSpec(100,100, subplot_spec = self.parent.gs0[self.FigWrap.pos])
+        self.gs = gridspec.GridSpecFromSubplotSpec(100,100, subplot_spec = self.parent.CellSpec(self.FigWrap.pos))
         extent = self.gs[self.parent.axes_extent[0]:self.parent.axes_extent[1], self.parent.axes_extent[2]:self.parent.axes_extent[3]]
 
         share_x_ax, share_y_ax = self.parent.GetSharedAxes(self.FigWrap.pos)
@@ -589,7 +590,7 @@ class  MomentsPanel:
         if int(matplotlib.__version__[0]) < 2:
             self.axes.set_axis_bgcolor(self.GetPlotParam('face_color'))
         else:
-            self.axes.set_facecolor(self.GetPlotParam('face_color'))
+            self.axes.set_facecolor(theme.axes_face(self.GetPlotParam('face_color')))
         self.axes.tick_params(labelsize = self.parent.MainParamDict['NumFontSize'], color=tick_color)
 
         if self.GetPlotParam('twoD'):
@@ -676,8 +677,8 @@ class  MomentsPanel:
 
         self.make_legend(handles, labels)
         plot_axes.apply_limits(self)
-        self.axes.set_xlabel(plot_axes.AXIS_LABELS[self.prof_axis], labelpad = self.parent.MainParamDict['xLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
-        self.axes.set_ylabel(self.ylabel(), labelpad = self.parent.MainParamDict['yLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
+        self.axes.set_xlabel(plot_axes.AXIS_LABELS[self.prof_axis], labelpad = self.parent.MainParamDict['xLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
+        self.axes.set_ylabel(self.ylabel(), labelpad = self.parent.MainParamDict['yLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
 
     def make_legend(self, handles, labels):
         if self.legend is not None:
@@ -812,8 +813,8 @@ class  MomentsPanel:
         h0, h1, v0, v1 = self.image_extent()
         plot_axes.apply_limits(self, (h0, h1), (v0, v1))
         horiz_axis, vert_axis = plot_axes.two_d_axes(self)
-        self.axes.set_xlabel(plot_axes.AXIS_LABELS[horiz_axis], labelpad = self.parent.MainParamDict['xLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
-        self.axes.set_ylabel(plot_axes.AXIS_LABELS[vert_axis], labelpad = self.parent.MainParamDict['yLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
+        self.axes.set_xlabel(plot_axes.AXIS_LABELS[horiz_axis], labelpad = self.parent.MainParamDict['xLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
+        self.axes.set_ylabel(plot_axes.AXIS_LABELS[vert_axis], labelpad = self.parent.MainParamDict['yLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
 
     def CbarTickFormatter(self):
         ''' A helper function that sets the cbar ticks & labels, in the same

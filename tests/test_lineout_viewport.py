@@ -69,3 +69,58 @@ def test_out_of_plane_axis_stays_on_the_plane():
     window = plot_axes.lineout_window(FakePanel(main))
     assert window['z'] == (3, 3)
     assert window['y'] == (0, 19)
+
+
+def at_position(x=None, y=None, **kwargs):
+    main = FakeMain(**kwargs)
+    main.MainParamDict['Average1D'] = plot_axes.LINEOUT_AT_POSITION
+    if x is not None:
+        main.MainParamDict['xLineout'] = x
+    if y is not None:
+        main.MainParamDict['yLineout'] = y
+    return main
+
+
+def test_cut_at_a_fixed_position_ignores_the_viewport():
+    # y runs over indices 0..19, so a fraction of 0.25 is index 5 (4.75 rounds up)
+    main = at_position(x=0.5, y=0.25, viewport=(('x', 2.0, 8.0), ('y', 1.0, 3.0)))
+    assert plot_axes.lineout_window(FakePanel(main))['y'] == (5, 5)
+    np.testing.assert_array_equal(plot_axes.lineout(FakePanel(main), field()), 5000.0 + np.arange(40))
+    # along y it is cut at the x position, index 20 of 0..39 (19.5 rounds to 20)
+    panel_y = FakePanel(main, plot_axis=1)
+    assert plot_axes.lineout_window(panel_y)['x'] == (20, 20)
+    assert plot_axes.slice_location(panel_y) == 10.0
+
+
+def test_position_is_clipped_to_the_domain():
+    main = at_position(y=3.0)
+    assert plot_axes.lineout_window(FakePanel(main))['y'] == (19, 19)
+
+
+def test_cuts_marked_on_a_2d_panel():
+    main = at_position(x=0.5, y=0.25)
+    panel = FakePanel(main)
+    panel.params['rotate_90'] = False
+    # an x lineout is marked by its y, a y lineout by its x
+    assert plot_axes.lineout_cuts(panel, {'x'}) == [('y', 2.5)]
+    assert plot_axes.lineout_cuts(panel, {'x', 'y'}) == [('y', 2.5), ('x', 10.0)]
+    main.MainParamDict['Average1D'] = plot_axes.LINEOUT_AVERAGE
+    assert plot_axes.lineout_cuts(panel, {'x', 'y'}) == []
+
+
+def test_cut_lines_are_replaced_on_redraw():
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    main = at_position(x=0.5, y=0.25)
+    panel = FakePanel(main)
+    panel.params.update({'rotate_90': False, 'twoD': True})
+    panel.axes = plt.figure().add_subplot()
+    plot_axes.show_lineout_cuts(panel, [('y', 2.5), ('x', 10.0)])
+    plot_axes.show_lineout_cuts(panel, [('y', 4.0)])
+    assert len(panel.axes.lines) == 1
+    line = panel.axes.lines[0]
+    assert line.get_linestyle() == '--' and line.get_color() == 'w'
+    assert list(line.get_ydata()) == [4.0, 4.0]
+    plot_axes.show_lineout_cuts(panel, [])
+    assert len(panel.axes.lines) == 0

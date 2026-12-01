@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 import matplotlib
+import theme
 import numpy as np
 import numpy.ma as ma
 import sys
@@ -148,7 +149,7 @@ class FFTPanel:
         self.ylabel = self.ylabel_list[self.GetPlotParam('FFT_type')]
 
         # Set the tick color
-        tick_color = 'black'
+        tick_color = theme.fg()
 
         # Create a gridspec to handle spacing better
         self.gs = gridspec.GridSpecFromSubplotSpec(100,100, subplot_spec = self.parent.gs0[self.pos])
@@ -163,7 +164,7 @@ class FFTPanel:
         if int(matplotlib.__version__[0]) < 2:
             self.axes.set_axis_bgcolor(self.GetPlotParam('face_color'))
         else:
-            self.axes.set_facecolor(self.GetPlotParam('face_color'))
+            self.axes.set_facecolor(theme.axes_face(self.GetPlotParam('face_color')))
 
         self.axes.tick_params(labelsize = self.parent.MainParamDict['NumFontSize'], color=tick_color)
 
@@ -183,8 +184,8 @@ class FFTPanel:
         if self.GetPlotParam('set_y_max'):
             self.axes.set_ylim(top = self.GetPlotParam('y_max'))
 
-        self.axes.set_xlabel(r'$k \ [\omega_{pe}/c]$', labelpad = self.parent.MainParamDict['xLabelPad'], color = 'black', size  = self.parent.MainParamDict['AxLabelSize'])
-        self.axes.set_ylabel(self.ylabel, labelpad = self.parent.MainParamDict['yLabelPad'], color = 'black', size = self.parent.MainParamDict['AxLabelSize'])
+        self.axes.set_xlabel(r'$k \ [\omega_{pe}/c]$', labelpad = self.parent.MainParamDict['xLabelPad'], color = theme.fg(), size  = self.parent.MainParamDict['AxLabelSize'])
+        self.axes.set_ylabel(self.ylabel, labelpad = self.parent.MainParamDict['yLabelPad'], color = theme.fg(), size = self.parent.MainParamDict['AxLabelSize'])
 
     def GetPlotParam(self, keyname):
         return self.param_dict[keyname]

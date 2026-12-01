@@ -2,6 +2,7 @@
 import qt_compat as Tk
 from qt_compat import ttk
 import matplotlib
+import theme
 import numpy as np
 import numpy.ma as ma
 import new_cmaps
@@ -112,10 +113,10 @@ class ThreeDBPanel:
         refresh, that should be much much faster.'''
 
         # Set the tick color
-        tick_color = 'black'
+        tick_color = theme.fg()
 
         # Create a gridspec to handle spacing better
-        self.gs = gridspec.GridSpecFromSubplotSpec(100,100, subplot_spec = self.parent.gs0[self.FigWrap.pos])
+        self.gs = gridspec.GridSpecFromSubplotSpec(100,100, subplot_spec = self.parent.CellSpec(self.FigWrap.pos))
 
         # Now that the data is loaded, start making the plots
         self.axes = self.figure.add_subplot(self.gs[18:92,:], projection = '3d')
@@ -319,12 +320,12 @@ class FieldSettings(Tk.Toplevel):
         else:
             if self.parent.GetPlotParam('twoD') == 0:
                 if self.MagTypeVar.get() == 0:
-                    self.parent.axes.set_ylabel(r'$\theta_B$', labelpad = self.parent.parent.ylabel_pad, color = 'black')
+                    self.parent.axes.set_ylabel(r'$\theta_B$', labelpad = self.parent.parent.ylabel_pad, color = theme.fg())
 
                 elif np.isnan(self.parent.parent.btheta):
-                    self.parent.axes.set_ylabel(r'$|\delta B|$', labelpad = self.parent.parent.ylabel_pad, color = 'black')
+                    self.parent.axes.set_ylabel(r'$|\delta B|$', labelpad = self.parent.parent.ylabel_pad, color = theme.fg())
                 else:
-                    self.parent.axes.set_ylabel(r'$|\delta B|/B_0$', labelpad = self.parent.parent.ylabel_pad, color = 'black')
+                    self.parent.axes.set_ylabel(r'$|\delta B|/B_0$', labelpad = self.parent.parent.ylabel_pad, color = theme.fg())
 
             self.parent.SetPlotParam('mag_plot_type', self.MagTypeVar.get())
 

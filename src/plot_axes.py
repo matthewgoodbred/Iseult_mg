@@ -17,6 +17,7 @@ those two params here so that the panels stay in step with each other.
 import qt_compat as Tk
 from qt_compat import ttk
 
+import matplotlib.ticker as mticker
 import numpy as np
 
 # The physical axes a 1D panel can be plotted against.
@@ -125,9 +126,37 @@ def axis_values(panel, arr, axis=None):
     return np.arange(arr.shape[FIELD_AXIS_INDEX[axis]]) / panel.c_omp * panel.istep
 
 
+# How 1D lineouts are taken across the 2D view, the main 'Average1D' setting:
+# through the centre of the viewport, averaged over all of it, or through the
+# position the user typed in the main settings ('xLineout', 'yLineout' and
+# 'zLineout', each a fraction of the domain like the 2D plane's 'zSlice').
+LINEOUT_CENTER, LINEOUT_AVERAGE, LINEOUT_AT_POSITION = 0, 1, 2
+
+
+def lineout_mode(main):
+    """Which of the LINEOUT_* ways the main window `main` takes 1D lineouts."""
+    return int(main.MainParamDict['Average1D'])
+
+
 def averages_lineouts(panel):
-    """Whether 1D lineouts are averaged over the viewport rather than cut through its centre."""
-    return bool(panel.parent.MainParamDict['Average1D'])
+    """Whether 1D lineouts are averaged over the viewport rather than cut through it."""
+    return lineout_mode(panel.parent) == LINEOUT_AVERAGE
+
+
+def lineout_at_position(panel):
+    """Whether 1D lineouts are cut at a fixed position rather than across the viewport."""
+    return lineout_mode(panel.parent) == LINEOUT_AT_POSITION
+
+
+def _max_index(main, axis):
+    return {'x': main.MaxXInd, 'y': main.MaxYInd, 'z': main.MaxZInd}[axis]
+
+
+def lineout_position_index(main, axis):
+    """The grid index along `axis` that lineouts are cut at in the 'at position' mode."""
+    top = _max_index(main, axis)
+    fraction = main.MainParamDict.get(axis + 'Lineout', 0.5)
+    return min(max(int(np.around(fraction * top)), 0), top)
 
 
 def lineout_viewport(panel):
@@ -156,14 +185,16 @@ def lineout_window(panel, axis=None):
 
     A dict mapping each of the two axes across the lineout to an inclusive
     (first, last) index range. An axis in the slice plane is cut through the
-    centre of the viewport, or spans the whole of it when lineouts are
-    averaged; the axis out of the plane is held at the plane's own slice, so
-    the lineout always lies in the plane the 2D panels show.
+    centre of the viewport, spans the whole of it when lineouts are averaged,
+    or is cut at the position set in the main settings; the axis out of the
+    plane is held at the plane's own slice, so the lineout always lies in the
+    plane the 2D panels show.
     """
     axis = plot_axis_name(panel) if axis is None else axis
     main = panel.parent
     ranges = lineout_viewport(panel)
     average = averages_lineouts(panel)
+    at_position = lineout_at_position(panel)
     scale = panel.c_omp / panel.istep  # indices per c/omega_pe
     window = {}
     for other in FIELD_AXIS_INDEX:
@@ -173,10 +204,14 @@ def lineout_window(panel, axis=None):
             index = getattr(main, other + 'Slice', 0)
             window[other] = (index, index)
             continue
+        if at_position:
+            index = lineout_position_index(main, other)
+            window[other] = (index, index)
+            continue
         low, high = ranges[other]
         center = int(np.around(0.5 * (low + high) * scale))
         first, last = int(np.ceil(low * scale - 1e-9)), int(np.floor(high * scale + 1e-9))
-        top = {'x': main.MaxXInd, 'y': main.MaxYInd, 'z': main.MaxZInd}[other]
+        top = _max_index(main, other)
         first, last, center = (min(max(i, 0), top) for i in (first, last, center))
         if not average or last < first:
             # A window narrower than a cell holds only its nearest node.
@@ -220,14 +255,50 @@ def two_d_slice(panel, arr):
     return img
 
 
-def slice_location(panel, axis=None):
-    """Where, in c/omega_pe, the 1D cut along `axis` is taken from.
+def slice_location(panel, axis=None, across=None):
+    """Where, in c/omega_pe along `across`, the 1D cut along `axis` is taken from.
 
-    A cut along x is centred on the y of the viewport, a cut along y on its x.
+    `across` defaults to the other in-plane axis of the x-y plane, so a cut
+    along x is placed by its y and a cut along y by its x.
     """
     axis = plot_axis_name(panel) if axis is None else axis
-    first, last = lineout_window(panel, axis)['y' if axis == 'x' else 'x']
+    across = ('y' if axis == 'x' else 'x') if across is None else across
+    first, last = lineout_window(panel, axis)[across]
     return 0.5 * (first + last) / panel.c_omp * panel.istep
+
+
+def lineout_cuts(panel, lineout_axes):
+    """The lines on a 2D panel marking where the lineouts along `lineout_axes` are cut.
+
+    A list of (axis, location) pairs, each a line at a fixed value of the
+    physical `axis` in c/omega_pe. Averaged lineouts span the whole view, so
+    there is nothing to mark.
+    """
+    if averages_lineouts(panel):
+        return []
+    cuts = []
+    for axis in sorted(lineout_axes):
+        for across in two_d_axes(panel):
+            if across == axis:
+                continue
+            cut = (across, slice_location(panel, axis, across))
+            if cut not in cuts:
+                cuts.append(cut)
+    return cuts
+
+
+def show_lineout_cuts(panel, cuts):
+    """Draw `cuts` (see lineout_cuts) on a 2D panel as dashed white lines.
+
+    The lines drawn last time are taken off first, unless the panel's axes
+    have been rebuilt since, which took them away already.
+    """
+    for line in getattr(panel, 'lineout_cut_lines', ()):
+        if line.axes is not None and line.axes is panel.axes:
+            line.remove()
+    panel.lineout_cut_lines = [add_marker_line(panel, axis, location, color='w', linestyle='--',
+                                               linewidth=1.2, zorder=5)
+                               for axis, location in cuts]
 
 
 ####
@@ -472,9 +543,11 @@ def limits_for_axis(panel, axis):
         if main['xLimsRelative']:
             return (main['xLeft'] + panel.parent.shock_loc,
                     main['xRight'] + panel.parent.shock_loc)
-        return (main['xLeft'], main['xRight'])
+        offset = origin_offset(panel.parent, 'x')
+        return (main['xLeft'] + offset, main['xRight'] + offset)
     if axis == 'y' and main['SetyLim']:
-        return (main['yBottom'], main['yTop'])
+        offset = origin_offset(panel.parent, 'y')
+        return (main['yBottom'] + offset, main['yTop'] + offset)
     return None
 
 
@@ -513,6 +586,97 @@ def domain_extent(panel, axis):
                  'y': panel.parent.MaxYInd,
                  'z': panel.parent.MaxZInd}[axis]
     return (max_index + 1) / panel.c_omp * panel.istep
+
+
+####
+#
+# Putting the origin at the centre of the box
+#
+####
+
+# Every panel keeps plotting in box coordinates, running from 0 at one wall;
+# 'CenterOrigin' only changes what the user sees and types. The ticks, the
+# cursor readout, the main window's limits and its slice entries are all
+# measured from the middle of the box instead, so nothing that positions data
+# (shock tracking, lineout windows, saved zooms) has to know about it.
+
+def origin_offset(main, axis):
+    """Where the displayed origin sits along `axis`, in box coordinates.
+
+    `main` is the main window. This is half the domain when 'CenterOrigin' is
+    on and 0 otherwise, so that a displayed position is the box position minus
+    this.
+    """
+    if axis is None or not main.MainParamDict.get('CenterOrigin', False):
+        return 0.0
+    max_index = {'x': main.MaxXInd, 'y': main.MaxYInd, 'z': main.MaxZInd}[axis]
+    return 0.5 * (max_index + 1) * float(np.squeeze(main.istep)) / float(np.squeeze(main.c_omp))
+
+
+class OffsetLocator(mticker.Locator):
+    """Ticks at round numbers of the displayed coordinate, box coordinate - `origin`."""
+
+    def __init__(self, origin):
+        self.origin = origin
+        self._base = mticker.AutoLocator()
+
+    def set_axis(self, axis):
+        super().set_axis(axis)
+        self._base.set_axis(axis)
+
+    def __call__(self):
+        vmin, vmax = self.axis.get_view_interval()
+        return self.tick_values(vmin, vmax)
+
+    def tick_values(self, vmin, vmax):
+        return self._base.tick_values(vmin - self.origin, vmax - self.origin) + self.origin
+
+
+class OffsetFormatter(mticker.Formatter):
+    """Labels a box coordinate by its distance from `origin`.
+
+    The tick labels use just enough decimals to tell the ticks apart, and the
+    toolbar's cursor readout, which asks for format_data_short, is shifted too.
+    """
+
+    def __init__(self, origin):
+        self.origin = origin
+        self._decimals = 0
+
+    def set_locs(self, locs):
+        super().set_locs(locs)
+        shifted = np.asarray(locs, dtype=float) - self.origin
+        scale = max(np.max(np.abs(shifted)), 1.0) if len(shifted) else 1.0
+        self._decimals = 0
+        while self._decimals < 6 and np.any(
+                np.abs(np.round(shifted, self._decimals) - shifted) > 1e-9 * scale):
+            self._decimals += 1
+
+    def __call__(self, x, pos=None):
+        value = x - self.origin
+        # Round first so that a tick a hair below zero is not labelled '-0'.
+        value = round(value, self._decimals) + 0.0
+        return self.fix_minus(f'{value:.{self._decimals}f}')
+
+    def format_data_short(self, value):
+        return self.fix_minus(f'{value - self.origin:.6g}')
+
+
+def apply_origin(panel):
+    """Measure the panel's spatial axes from the box centre if the user asked to.
+
+    Only called on freshly drawn axes, which start out with matplotlib's own
+    ticks, so there is nothing to undo when the option is off.
+    """
+    axes = getattr(panel, 'axes', None)
+    if axes is None:
+        return
+    horiz, vert = plot_axes_of(panel)
+    for axis, name in ((axes.xaxis, horiz), (axes.yaxis, vert)):
+        origin = origin_offset(panel.parent, name)
+        if origin and axis.get_scale() == 'linear':
+            axis.set_major_locator(OffsetLocator(origin))
+            axis.set_major_formatter(OffsetFormatter(origin))
 
 
 ####

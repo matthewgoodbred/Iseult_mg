@@ -90,6 +90,13 @@ measurements are in the settings of the spectra panels. The matplotlib
 interactive toolbar is above the figure, it allows you to save the figure, use
 your mouse to zoom around, etc. The playback bar is at the bottom.
 
+To rearrange the panels, press **Arrange** in the toolbar (or Ctrl+L). Then
+drag a panel onto another to swap the two, or onto an empty cell to move it
+there, and drag a panel's right or bottom edge to make it span several grid
+cells. Right-click a panel or an empty cell to remove or add a panel, change its
+chart, or add/remove rows and columns. Press Esc (or Arrange again) when done.
+The arrangement is saved with the view.
+
 Typed values in a settings panel are applied when you press Enter or move to
 another field.
 
@@ -100,6 +107,7 @@ another field.
 | R | Reload (look for new output files) |
 | S | General settings |
 | Ctrl+E | Show / hide the settings panel |
+| Ctrl+L | Arrange panels on the grid (Esc to finish) |
 | Ctrl+O / Ctrl+S / Ctrl+M | Open a directory / save the current view / make a movie |
 
 ### Running over VNC
@@ -109,6 +117,14 @@ style with animations off, turns off Qt's OpenGL and high-DPI scaling, and
 only redraws the figure once a window resize has settled. If fonts or widgets
 come out the wrong size for your screen, set `QT_SCALE_FACTOR` (e.g.
 `QT_SCALE_FACTOR=1.25 ./iseult.py`).
+
+### Light and dark themes
+
+Choose View → Theme → Light or Dark. The window and the figure switch
+together, and Iseult remembers your choice next time. You can also choose a
+theme for one run with `ISEULT_THEME=dark ./iseult.py`. Figures and movies
+are saved as they look on screen. The colours, fonts and tick style all live
+in `src/theme.py`.
 
 If you get a set-up you like, you can go to file menu and choose Save Iseult
 State. It will give you an option to name the 'view.' To replace the default
