@@ -15,6 +15,7 @@ import matplotlib.transforms as mtransforms
 import streamlines
 import vector_arrows
 import plot_axes
+import settings_layout as layout
 
 # Field types 6-9 plot the total magnitude (or its square) of the B or E field.
 # Maps field_type -> (field prefix, power of the magnitude)
@@ -1064,38 +1065,18 @@ class FieldSettings(Tk.Toplevel):
         self.def3_window = None
         self.wm_title('Fields & Currents Plot (%d,%d) Settings' % self.parent.FigWrap.pos)
         self.parent = parent
-        self.frm = ttk.Frame(self)
-        self.frm.pack(fill=Tk.BOTH, expand=True)
+        layout.body(self)
         self.protocol('WM_DELETE_WINDOW', self.OnClosing)
         self.bind('<Return>', self.TxtEnter)
 
-        # Create the OptionMenu to chooses the Chart Type:
-        self.InterpolVar = Tk.StringVar(self)
-        self.InterpolVar.set(self.parent.GetPlotParam('interpolation')) # default value
-        self.InterpolVar.trace('w', self.InterpolChanged)
-
-        ttk.Label(self.frm, text="Interpolation Method:").grid(row=0, column = 2)
-        InterplChooser = ttk.OptionMenu(self.frm, self.InterpolVar, self.parent.GetPlotParam('interpolation'), *tuple(self.parent.InterpolationMethods))
-        InterplChooser.grid(row =0, column = 3, sticky = Tk.W + Tk.E)
-
-        # Create the OptionMenu to chooses the Chart Type:
-        self.ctypevar = Tk.StringVar(self)
-        self.ctypevar.set(self.parent.chartType) # default value
-        self.ctypevar.trace('w', self.ctypeChanged)
-
-        ttk.Label(self.frm, text="Choose Chart Type:").grid(row=0, column = 0)
-        ctypeChooser = ttk.OptionMenu(self.frm, self.ctypevar, self.parent.chartType, *tuple(self.parent.ChartTypes))
-        ctypeChooser.grid(row =0, column = 1, sticky = Tk.W + Tk.E)
-
-
-
         self.TwoDVar = Tk.IntVar(self) # Create a var to track whether or not to plot in 2-D
         self.TwoDVar.set(self.parent.GetPlotParam('twoD'))
-        cb = ttk.Checkbutton(self.frm, text = "Show in 2-D",
-                variable = self.TwoDVar,
-                command = self.Change2d)
-        cb.grid(row = 1, sticky = Tk.W)
+        layout.header(self, two_d_var=self.TwoDVar, two_d_command=self.Change2d)
 
+        ####
+        # What to plot
+        ####
+        box = layout.group(self, 'Quantity')
         # the Radiobox Control to choose the Field Type. |B|, |B|^2, |E| and |E|^2
         # are picked from the B and E field's dimension checkboxes, so the
         # radio variable holds the field family (0 for B, 1 for E).
@@ -1104,47 +1085,51 @@ class FieldSettings(Tk.Toplevel):
         self.FieldTypeVar  = Tk.IntVar()
         self.FieldTypeVar.set(field_family(self.parent.GetPlotParam('field_type')))
 
-        ttk.Label(self.frm, text='Choose Field:').grid(row = 2, sticky = Tk.W)
-
+        fields = ttk.Frame(box)
+        fields.grid(row=0, column=0, sticky=Tk.NW, **layout.PAD)
+        ttk.Label(fields, text='Field:').grid(row=0, sticky=Tk.W)
         for i, (text, value) in enumerate(self.FieldList):
-            ttk.Radiobutton(self.frm,
+            ttk.Radiobutton(fields,
                 text=text,
                 variable=self.FieldTypeVar,
                 command = self.RadioField,
-                value=value).grid(row = 3+i, sticky =Tk.W)
+                value=value).grid(row = 1+i, sticky =Tk.W)
 
-        # the Check boxes for the dimension
-        self.label = ttk.Label(self.frm, text='Dimension:')
-        self.label.grid(row = 2, column = 1, sticky = Tk.W)
+        # the Check boxes for the dimension; the Def F buttons of the user
+        # defined functions go beside them.
+        self.comp_box = ttk.Frame(box)
+        self.comp_box.grid(row=0, column=1, sticky=Tk.NW, padx=(24, 4), pady=2)
+        self.label = ttk.Label(self.comp_box, text='Dimension:')
+        self.label.grid(row = 0, column = 0, sticky = Tk.W)
 
         self.ShowXVar = Tk.IntVar(self) # Create a var to track whether or not to show X
         self.ShowXVar.set(self.parent.GetPlotParam('show_x'))
-        self.cbx = ttk.Checkbutton(self.frm, text = "Show x",
+        self.cbx = ttk.Checkbutton(self.comp_box, text = "Show x",
             variable = self.ShowXVar,
             command = self.Selector)
-        self.cbx.grid(row = 3, column = 1, sticky = Tk.W)
+        self.cbx.grid(row = 1, column = 0, sticky = Tk.W)
 
         self.ShowYVar = Tk.IntVar(self) # Create a var to track whether or not to plot Y
         self.ShowYVar.set(self.parent.GetPlotParam('show_y'))
-        self.cby = ttk.Checkbutton(self.frm, text = "Show y",
+        self.cby = ttk.Checkbutton(self.comp_box, text = "Show y",
             variable = self.ShowYVar,
             command = self.Selector)
-        self.cby.grid(row = 4, column = 1, sticky = Tk.W)
+        self.cby.grid(row = 2, column = 0, sticky = Tk.W)
 
         self.ShowZVar = Tk.IntVar(self) # Create a var to track whether or not to plot Z
         self.ShowZVar.set(self.parent.GetPlotParam('show_z'))
-        self.cbz = ttk.Checkbutton(self.frm, text = "Show z",
+        self.cbz = ttk.Checkbutton(self.comp_box, text = "Show z",
             variable = self.ShowZVar,
             command = self.Selector)
-        self.cbz.grid(row = 5, column = 1, sticky = Tk.W)
+        self.cbz.grid(row = 3, column = 0, sticky = Tk.W)
 
         # Magnitude checkboxes, only shown for the B and E fields
         self.ShowMagVar = Tk.IntVar(self)
-        self.cbmag = ttk.Checkbutton(self.frm, text = "Show |B|",
+        self.cbmag = ttk.Checkbutton(self.comp_box, text = "Show |B|",
             variable = self.ShowMagVar,
             command = lambda: self.MagSelector(1))
         self.ShowMag2Var = Tk.IntVar(self)
-        self.cbmag2 = ttk.Checkbutton(self.frm, text = "Show |B|^2",
+        self.cbmag2 = ttk.Checkbutton(self.comp_box, text = "Show |B|^2",
             variable = self.ShowMag2Var,
             command = lambda: self.MagSelector(2))
         if self.parent.GetPlotParam('field_type') in MAGNITUDE_TYPES:
@@ -1155,64 +1140,22 @@ class FieldSettings(Tk.Toplevel):
         self.UpdateMagButtons()
 
         if self.FieldTypeVar.get()==3:
-            # ADD BUTTONS TO DEFINE THE FUNCTIONS
-            self.df1button = ttk.Button(self.frm, text = 'Def F1', command = self.OpenDef1)
-            self.df1button.grid(row =3, column =2)
-            self.df2button = ttk.Button(self.frm, text = 'Def F2', command = self.OpenDef2)
-            self.df2button.grid(row =4, column =2)
-            self.df3button = ttk.Button(self.frm, text = 'Def F3', command = self.OpenDef3)
-            self.df3button.grid(row =5, column =2)
+            self.AddDefButtons()
             # CHANGE LABELS
             self.cbx.config(text='Show F1')
             self.cby.config(text='Show F2')
             self.cbz.config(text='Show F3')
             self.label.config(text='Choose Function:')
-        # Control whether or not Cbar is shown
-        start_row = 3 + len(self.FieldList)
-        self.CbarVar = Tk.IntVar()
-        self.CbarVar.set(self.parent.GetPlotParam('show_cbar'))
-        cb = ttk.Checkbutton(self.frm, text = "Show Color bar",
-                        variable = self.CbarVar,
-                        command = self.CbarHandler)
-        cb.grid(row = start_row, sticky = Tk.W)
 
-        # Control whether or not diverging cmap is used
-        self.DivVar = Tk.IntVar()
-        self.DivVar.set(self.parent.GetPlotParam('UseDivCmap'))
-        cb = ttk.Checkbutton(self.frm, text = "Use Diverging Cmap",
-                        variable = self.DivVar,
-                        command = self.DivHandler)
-        cb.grid(row = start_row + 1, sticky = Tk.W)
+        self.NormFieldVar = Tk.IntVar()
+        self.NormFieldVar.set(self.parent.GetPlotParam('normalize_fields'))
+        layout.check(box, "Normalize fields", self.NormFieldVar, self.NormFieldHandler).grid(
+            row=1, column=0, columnspan=2, sticky=Tk.W, **layout.PAD)
 
-        # Use full div cmap
-        self.StretchVar = Tk.IntVar()
-        self.StretchVar.set(self.parent.GetPlotParam('stretch_colors'))
-        cb = ttk.Checkbutton(self.frm, text = "Symmetric about zero",
-                        variable = self.StretchVar,
-                        command = self.StretchHandler)
-        cb.grid(row = start_row + 1, column = 1, sticky = Tk.W)
-
-        # Create the OptionMenu to chooses the cnorm_type:
-        self.cnormvar = Tk.StringVar(self)
-        self.cnormvar.set(self.parent.chartType) # default value
-        self.cnormvar.trace('w', self.cnormChanged)
-
-        ttk.Label(self.frm, text="Choose Color Norm:").grid(row=6, column = 3)
-        cnormChooser = ttk.OptionMenu(self.frm, self.cnormvar, self.parent.GetPlotParam('cnorm_type'), *tuple(['Pow', 'Linear']))
-        cnormChooser.grid(row =6, column = 4, sticky = Tk.W + Tk.E)
-
-        # Now the gamma of the pow norm
-        self.powGamma = Tk.StringVar()
-        self.powGamma.set(str(self.parent.GetPlotParam('cpow_num')))
-        ttk.Label(self.frm, text ='gamma =').grid(row = 7, column = 3, sticky =Tk.E)
-        ttk.Label(self.frm, text ='If cnorm is Pow =>').grid(row = 8, column = 3,columnspan = 2, sticky =Tk.N)
-        ttk.Label(self.frm, text ='sign(data)*|data|**gamma').grid(row = 9, column = 3,columnspan = 2, sticky =Tk.E)
-
-        self.GammaEnter = ttk.Entry(self.frm, textvariable=self.powGamma, width=7)
-        self.GammaEnter.grid(row = 7, column = 4)
-
-
-
+        ####
+        # Color and limits
+        ####
+        box = layout.group(self, 'Color & limits')
         # Now the field lim
         self.setZminVar = Tk.IntVar()
         self.setZminVar.set(self.parent.GetPlotParam('set_v_min'))
@@ -1222,60 +1165,77 @@ class FieldSettings(Tk.Toplevel):
         self.setZmaxVar.set(self.parent.GetPlotParam('set_v_max'))
         self.setZmaxVar.trace('w', self.setZmaxChanged)
 
-
-
         self.Zmin = Tk.StringVar()
         self.Zmin.set(str(self.parent.GetPlotParam('v_min')))
 
         self.Zmax = Tk.StringVar()
         self.Zmax.set(str(self.parent.GetPlotParam('v_max')))
 
+        self.ZminEnter = layout.limit(box, 0, 0, 'Set min', self.setZminVar, self.Zmin)
+        self.ZmaxEnter = layout.limit(box, 0, 2, 'Set max', self.setZmaxVar, self.Zmax)
 
-        cb = ttk.Checkbutton(self.frm, text ='Set B or E min',
-                        variable = self.setZminVar)
-        cb.grid(row = 3, column = 3, sticky = Tk.W)
-        self.ZminEnter = ttk.Entry(self.frm, textvariable=self.Zmin, width=7)
-        self.ZminEnter.grid(row = 3, column = 4)
+        # Create the OptionMenu to chooses the cnorm_type:
+        self.cnormvar = Tk.StringVar(self)
+        self.cnormvar.set(self.parent.chartType) # default value
+        self.cnormvar.trace('w', self.cnormChanged)
+        # Now the gamma of the pow norm
+        self.powGamma = Tk.StringVar()
+        self.powGamma.set(str(self.parent.GetPlotParam('cpow_num')))
+        self.GammaEnter = layout.color_norm(self, box, 1, self.cnormvar,
+                                            self.parent.GetPlotParam('cnorm_type'), self.powGamma)
 
-        cb = ttk.Checkbutton(self.frm, text ='Set B or E max',
-                        variable = self.setZmaxVar)
-        cb.grid(row = 4, column = 3, sticky = Tk.W)
+        # Control whether or not Cbar is shown
+        self.CbarVar = Tk.IntVar()
+        self.CbarVar.set(self.parent.GetPlotParam('show_cbar'))
+        # Control whether or not diverging cmap is used
+        self.DivVar = Tk.IntVar()
+        self.DivVar.set(self.parent.GetPlotParam('UseDivCmap'))
+        # Use full div cmap
+        self.StretchVar = Tk.IntVar()
+        self.StretchVar.set(self.parent.GetPlotParam('stretch_colors'))
+        line = layout.row(box, 2)
+        layout.check(line, "Color bar", self.CbarVar, self.CbarHandler).pack(side=Tk.LEFT)
+        layout.check(line, "Diverging cmap", self.DivVar, self.DivHandler).pack(side=Tk.LEFT)
+        layout.check(line, "Symmetric about zero", self.StretchVar, self.StretchHandler).pack(side=Tk.LEFT)
 
-        self.ZmaxEnter = ttk.Entry(self.frm, textvariable=self.Zmax, width=7)
-        self.ZmaxEnter.grid(row = 4, column = 4)
+        self.InterpolVar = Tk.StringVar(self)
+        self.InterpolVar.set(self.parent.GetPlotParam('interpolation')) # default value
+        self.InterpolVar.trace('w', self.InterpolChanged)
+        layout.choice(box, 3, 0, "Interpolation:", self.InterpolVar,
+                      self.parent.GetPlotParam('interpolation'), self.parent.InterpolationMethods)
+
+        ####
+        # Axes and markers
+        ####
+        box = layout.group(self, 'Axes & markers')
+        plot_axes.add_axis_buttons(box, self, self.parent, row=0, column=0, columnspan=3)
 
         self.ShockVar = Tk.IntVar()
         self.ShockVar.set(self.parent.GetPlotParam('show_shock'))
-        cb = ttk.Checkbutton(self.frm, text = "Show Shock",
-                        variable = self.ShockVar,
-                        command = self.ShockVarHandler)
-        cb.grid(row = start_row + 2, column = 1, sticky = Tk.W)
-
         self.FFTVar = Tk.IntVar()
         self.FFTVar.set(self.parent.GetPlotParam('show_FFT_region'))
-        cb = ttk.Checkbutton(self.frm, text = "Show FFT Region",
-                        variable = self.FFTVar,
-                        command = self.FFTVarHandler)
-        cb.grid(row = start_row + 2, column = 0, sticky = Tk.W)
-
         self.CPUVar = Tk.IntVar()
         self.CPUVar.set(self.parent.GetPlotParam('show_cpu_domains'))
-        cb = ttk.Checkbutton(self.frm, text = "Show CPU domains",
-                        variable = self.CPUVar,
-                        command = self.CPUVarHandler)
-        cb.grid(row = start_row + 3, column = 0, sticky = Tk.W)
+        line = layout.row(box, 1)
+        layout.check(line, "Show shock", self.ShockVar, self.ShockVarHandler).pack(side=Tk.LEFT)
+        layout.check(line, "Show FFT region", self.FFTVar, self.FFTVarHandler).pack(side=Tk.LEFT)
+        layout.check(line, "Show CPU domains", self.CPUVar, self.CPUVarHandler).pack(side=Tk.LEFT)
 
-        self.NormFieldVar = Tk.IntVar()
-        self.NormFieldVar.set(self.parent.GetPlotParam('normalize_fields'))
-        cb = ttk.Checkbutton(self.frm, text = "Normalize Fields",
-                        variable = self.NormFieldVar,
-                        command = self.NormFieldHandler)
-        cb.grid(row = start_row, column = 1, sticky = Tk.W)
+        ####
+        # Overlays
+        ####
+        box = layout.group(self, 'Overlays (2D only)')
+        vector_arrows.add_vector_buttons(self, self.parent, starting_row=0, frm=box)
+        streamlines.add_streamline_buttons(self, self.parent, starting_row=1, frm=box)
 
-        plot_axes.add_axis_buttons(self.frm, self, self.parent, row=start_row + 3, column=1, columnspan=3)
-
-        streamlines.add_streamline_buttons(self, self.parent, starting_row=start_row + 5)
-        vector_arrows.add_vector_buttons(self, self.parent, starting_row=start_row + 5)
+    def AddDefButtons(self):
+        '''Buttons to define the user functions, beside their checkboxes.'''
+        self.df1button = ttk.Button(self.comp_box, text = 'Def F1', command = self.OpenDef1)
+        self.df1button.grid(row =1, column =1)
+        self.df2button = ttk.Button(self.comp_box, text = 'Def F2', command = self.OpenDef2)
+        self.df2button.grid(row =2, column =1)
+        self.df3button = ttk.Button(self.comp_box, text = 'Def F3', command = self.OpenDef3)
+        self.df3button.grid(row =3, column =1)
 
     def CbarHandler(self, *args):
         if self.parent.GetPlotParam('show_cbar')== self.CbarVar.get():
@@ -1449,8 +1409,8 @@ class FieldSettings(Tk.Toplevel):
             letter = 'B' if family == 0 else 'E'
             self.cbmag.config(text='Show |%s|' % letter)
             self.cbmag2.config(text='Show |%s|^2' % letter)
-            self.cbmag.grid(row = 6, column = 1, sticky = Tk.W)
-            self.cbmag2.grid(row = 7, column = 1, sticky = Tk.W)
+            self.cbmag.grid(row = 4, column = 0, sticky = Tk.W)
+            self.cbmag2.grid(row = 5, column = 0, sticky = Tk.W)
         else:
             self.ShowMagVar.set(False)
             self.ShowMag2Var.set(False)
@@ -1491,12 +1451,7 @@ class FieldSettings(Tk.Toplevel):
             #####
             if new_type==3:
                 # ADD BUTTONS TO DEFINE THE FUNCTIONS
-                self.df1button = ttk.Button(self.frm, text = 'Def F1', command = self.OpenDef1)
-                self.df1button.grid(row =3, column =2)
-                self.df2button = ttk.Button(self.frm, text = 'Def F2', command = self.OpenDef2)
-                self.df2button.grid(row =4, column =2)
-                self.df3button = ttk.Button(self.frm, text = 'Def F3', command = self.OpenDef3)
-                self.df3button.grid(row =5, column =2)
+                self.AddDefButtons()
                 # CHANGE THE LABELS OF ALL THE CHECKBUTTONS
                 self.label.config(text='Choose Function:')
                 self.cbx.config(text='Show F1')

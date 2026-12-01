@@ -7,6 +7,7 @@ import numpy as np
 import numpy.ma as ma
 import new_cmaps
 import plot_axes
+import settings_layout as layout
 import matplotlib.colors as mcolors
 import matplotlib.gridspec as gridspec
 import matplotlib.patheffects as PathEffects
@@ -273,35 +274,24 @@ class FFTSettings(Tk.Toplevel):
 
         self.wm_title('FFT (%d,%d) Settings' % self.parent.FigWrap.pos)
         self.parent = parent
-        frm = ttk.Frame(self)
-        frm.pack(fill=Tk.BOTH, expand=True)
+        layout.body(self)
         self.protocol('WM_DELETE_WINDOW', self.OnClosing)
         self.bind('<Return>', self.TxtEnter)
+        layout.header(self)
 
-        # Create the OptionMenu to chooses the Chart Type:
-        self.ctypevar = Tk.StringVar(self)
-        self.ctypevar.set(self.parent.chartType) # default value
-        self.ctypevar.trace('w', self.ctypeChanged)
-
-        ttk.Label(frm, text="Choose Chart Type:").grid(row=0, column = 0)
-        ctypeChooser = ttk.OptionMenu(frm, self.ctypevar, self.parent.chartType, *tuple(self.parent.ChartTypes))
-        ctypeChooser.grid(row =0, column = 1, sticky = Tk.W + Tk.E)
-
-
+        box = layout.group(self, 'Quantity')
         # the Radiobox Control to choose the Field Type
         self.FFTList = ['FFT_Bz', 'FFT_perp_in_plane', 'FFT_Ex', 'Chi']
         self.FFTTypeVar  = Tk.IntVar()
         self.FFTTypeVar.set(self.parent.GetPlotParam('FFT_type'))
-
-        ttk.Label(frm, text='Choose FFT Plot:').grid(row = 2, sticky = Tk.W)
-
         for i in range(len(self.FFTList)):
-            ttk.Radiobutton(frm,
+            ttk.Radiobutton(box,
                 text=self.FFTList[i],
                 variable=self.FFTTypeVar,
                 command = self.RadioFFT,
-                value=i).grid(row = 3+i, sticky =Tk.W)
+                value=i).grid(row = i//2, column = i%2, sticky =Tk.W, **layout.PAD)
 
+        box = layout.group(self, 'Axes')
         # Now the field lim
         self.setZminVar = Tk.IntVar()
         self.setZminVar.set(self.parent.GetPlotParam('set_y_min'))
@@ -311,27 +301,14 @@ class FFTSettings(Tk.Toplevel):
         self.setZmaxVar.set(self.parent.GetPlotParam('set_y_max'))
         self.setZmaxVar.trace('w', self.setZmaxChanged)
 
-
-
         self.Zmin = Tk.StringVar()
         self.Zmin.set(str(self.parent.GetPlotParam('y_min')))
 
         self.Zmax = Tk.StringVar()
         self.Zmax.set(str(self.parent.GetPlotParam('y_max')))
 
-
-        cb = ttk.Checkbutton(frm, text ='Set y min',
-                        variable = self.setZminVar)
-        cb.grid(row = 3, column = 2, sticky = Tk.W)
-        self.ZminEnter = ttk.Entry(frm, textvariable=self.Zmin, width=7)
-        self.ZminEnter.grid(row = 3, column = 3)
-
-        cb = ttk.Checkbutton(frm, text ='Set y max',
-                        variable = self.setZmaxVar)
-        cb.grid(row = 4, column = 2, sticky = Tk.W)
-
-        self.ZmaxEnter = ttk.Entry(frm, textvariable=self.Zmax, width=7)
-        self.ZmaxEnter.grid(row = 4, column = 3)
+        self.ZminEnter = layout.limit(box, 0, 0, 'Set y min', self.setZminVar, self.Zmin)
+        self.ZmaxEnter = layout.limit(box, 0, 2, 'Set y max', self.setZmaxVar, self.Zmax)
 
         # Now whether or not the x and y axes should be in logspace
         self.xLogVar = Tk.IntVar()
@@ -342,18 +319,9 @@ class FFTSettings(Tk.Toplevel):
         self.yLogVar.set(self.parent.GetPlotParam('yLog'))
         self.yLogVar.trace('w', self.yLogChanged)
 
-
-        cb = ttk.Checkbutton(frm, text ='k-axis logscale',
-                        variable = self.xLogVar)
-        cb.grid(row = 7, column = 0, sticky = Tk.W)
-
-        cb = ttk.Checkbutton(frm, text ='y-axis logscale',
-                        variable = self.yLogVar)
-        cb.grid(row = 8, column = 0, sticky = Tk.W)
-
-
-
-
+        line = layout.row(box, 1)
+        layout.check(line, 'Log k-axis', self.xLogVar).pack(side=Tk.LEFT)
+        layout.check(line, 'Log y-axis', self.yLogVar).pack(side=Tk.LEFT)
 
     def ctypeChanged(self, *args):
         if self.ctypevar.get() == self.parent.chartType:

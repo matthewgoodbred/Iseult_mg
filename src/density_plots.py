@@ -14,6 +14,7 @@ from matplotlib.ticker import FuncFormatter
 import streamlines
 import vector_arrows
 import plot_axes
+import settings_layout as layout
 import data_loading
 
 class DensPanel:
@@ -547,56 +548,34 @@ class DensSettings(Tk.Toplevel):
 
         self.wm_title('Dens Plot (%d,%d) Settings' % self.parent.FigWrap.pos)
         self.parent = parent
-        self.frm = ttk.Frame(self)
-        self.frm.pack(fill=Tk.BOTH, expand=True)
+        layout.body(self)
         self.protocol('WM_DELETE_WINDOW', self.OnClosing)
         self.bind('<Return>', self.TxtEnter)
 
-
-        # Create the OptionMenu to chooses the Chart Type:
-        self.InterpolVar = Tk.StringVar(self)
-        self.InterpolVar.set(self.parent.GetPlotParam('interpolation')) # default value
-        self.InterpolVar.trace('w', self.InterpolChanged)
-
-        ttk.Label(self.frm, text="Interpolation Method:").grid(row=0, column = 2)
-        InterplChooser = ttk.OptionMenu(self.frm, self.InterpolVar, self.parent.GetPlotParam('interpolation'), *tuple(self.parent.InterpolationMethods))
-        InterplChooser.grid(row =0, column = 3, sticky = Tk.W + Tk.E)
-
-        # Create the OptionMenu to chooses the Chart Type:
-        self.ctypevar = Tk.StringVar(self)
-        self.ctypevar.set(self.parent.chartType) # default value
-        self.ctypevar.trace('w', self.ctypeChanged)
-
-        ttk.Label(self.frm, text="Choose Chart Type:").grid(row=0, column = 0)
-        ctypeChooser = ttk.OptionMenu(self.frm, self.ctypevar, self.parent.chartType, *tuple(self.parent.ChartTypes))
-        ctypeChooser.grid(row =0, column = 1, sticky = Tk.W + Tk.E)
-
-
         self.TwoDVar = Tk.IntVar(self) # Create a var to track whether or not to plot in 2-D
         self.TwoDVar.set(self.parent.GetPlotParam('twoD'))
-        cb = ttk.Checkbutton(self.frm, text = "Show in 2-D",
-                variable = self.TwoDVar,
-                command = self.Change2d)
-        cb.grid(row = 1, sticky = Tk.W)
+        layout.header(self, two_d_var=self.TwoDVar, two_d_command=self.Change2d)
 
+        ####
+        # What to plot
+        ####
+        box = layout.group(self, 'Quantity')
         # the Radiobox Control to choose the Field Type
         self.DensList = ['dens', 'dens_i', 'dens_e', 'rho', 'divE', 'species']
         self.DensTypeVar  = Tk.IntVar()
         self.DensTypeVar.set(self.parent.GetPlotParam('dens_type'))
-
-        ttk.Label(self.frm, text='Choose Density:').grid(row = 2, sticky = Tk.W)
 
         # The species in this run, which Tristan v1 data does not split out
         app = self.parent.parent
         self.species = data_loading.species_list(app.PathDict['Flds'][app.TimeStep.value-1])
 
         for i in range(len(self.DensList)):
-            ttk.Radiobutton(self.frm,
+            ttk.Radiobutton(box,
                 text=self.DensList[i],
                 variable=self.DensTypeVar,
                 command = self.RadioField,
                 state = 'disabled' if self.DensList[i] == 'species' and not self.species else None,
-                value=i).grid(row = 3+i//2, column = i-2*(i//2), sticky =Tk.W)
+                value=i).grid(row = i//3, column = i%3, sticky =Tk.W, **layout.PAD)
 
         if self.species:
             self.SpeciesNames = {self.species_name(*sp): sp[0] for sp in self.species}
@@ -605,84 +584,20 @@ class DensSettings(Tk.Toplevel):
             self.SpeciesVar = Tk.StringVar(self)
             self.SpeciesVar.set(current)
             self.SpeciesVar.trace('w', self.SpeciesChanged)
-            ttk.Label(self.frm, text='Species:').grid(row = 5, column = 2, sticky = Tk.W)
-            ttk.OptionMenu(self.frm, self.SpeciesVar, current, *tuple(self.SpeciesNames)).grid(row = 5, column = 3, sticky = Tk.W + Tk.E)
-
-
-        # Control whether or not Cbar is shown
-        self.CbarVar = Tk.IntVar()
-        self.CbarVar.set(self.parent.GetPlotParam('show_cbar'))
-        cb = ttk.Checkbutton(self.frm, text = "Show Color bar",
-                        variable = self.CbarVar,
-                        command = self.CbarHandler)
-        cb.grid(row = 6, sticky = Tk.W)
-
-        # show shock
-        self.ShockVar = Tk.IntVar()
-        self.ShockVar.set(self.parent.GetPlotParam('show_shock'))
-        cb = ttk.Checkbutton(self.frm, text = "Show Shock",
-                        variable = self.ShockVar,
-                        command = self.ShockVarHandler)
-        cb.grid(row = 6, column = 1, sticky = Tk.W)
+            line = layout.row(box, 2)
+            ttk.Label(line, text='Species:').pack(side=Tk.LEFT)
+            ttk.OptionMenu(line, self.SpeciesVar, current, *tuple(self.SpeciesNames)).pack(side=Tk.LEFT, padx=4)
 
         # Normalize Density Var
         self.NormDVar = Tk.IntVar()
         self.NormDVar.set(self.parent.GetPlotParam('normalize_density'))
-        cb = ttk.Checkbutton(self.frm, text = "Normalize to ppc0",
-                        variable = self.NormDVar,
-                        command = self.NormPPCHandler)
-        cb.grid(row = 7, sticky = Tk.W)
+        layout.check(box, "Normalize to ppc0", self.NormDVar, self.NormPPCHandler).grid(
+            row=3, column=0, columnspan=3, sticky=Tk.W, **layout.PAD)
 
-        # show labels
-        self.ShowLabels = Tk.IntVar()
-        self.ShowLabels.set(self.parent.GetPlotParam('show_labels'))
-        cb = ttk.Checkbutton(self.frm, text = "Show Labels 2D",
-                        variable = self.ShowLabels,
-                        command = self.LabelHandler)
-        cb.grid(row = 7, column = 1, sticky = Tk.W)
-        # Control whether or not diverging cmap is used
-        self.DivVar = Tk.IntVar()
-        self.DivVar.set(self.parent.GetPlotParam('UseDivCmap'))
-        cb = ttk.Checkbutton(self.frm, text = "Use Diverging Cmap",
-                        variable = self.DivVar,
-                        command = self.DivHandler)
-        cb.grid(row = 8, sticky = Tk.W)
-
-        # Use full div cmap
-        self.StretchVar = Tk.IntVar()
-        self.StretchVar.set(self.parent.GetPlotParam('stretch_colors'))
-        cb = ttk.Checkbutton(self.frm, text = "Symmetric about zero",
-                        variable = self.StretchVar,
-                        command = self.StretchHandler)
-        cb.grid(row = 9, column = 0, columnspan =2, sticky = Tk.W)
-
-        self.CPUVar = Tk.IntVar()
-        self.CPUVar.set(self.parent.GetPlotParam('show_cpu_domains'))
-        cb = ttk.Checkbutton(self.frm, text = "Show CPU domains",
-                        variable = self.CPUVar,
-                        command = self.CPUVarHandler)
-        cb.grid(row = 10, column = 0, sticky = Tk.W)
-
-        # Create the OptionMenu to chooses the cnorm_type:
-        self.cnormvar = Tk.StringVar(self)
-        self.cnormvar.set(self.parent.chartType) # default value
-        self.cnormvar.trace('w', self.cnormChanged)
-
-        ttk.Label(self.frm, text="Choose Color Norm:").grid(row=6, column = 2)
-        cnormChooser = ttk.OptionMenu(self.frm, self.cnormvar, self.parent.GetPlotParam('cnorm_type'), *tuple(['Pow', 'Linear']))
-        cnormChooser.grid(row =6, column = 3, sticky = Tk.W + Tk.E)
-
-        # Now the gamma of the pow norm
-        self.powGamma = Tk.StringVar()
-        self.powGamma.set(str(self.parent.GetPlotParam('cpow_num')))
-        ttk.Label(self.frm, text ='gamma =').grid(row = 7, column = 2, sticky =Tk.E)
-        ttk.Label(self.frm, text ='If cnorm is Pow =>').grid(row = 8, column = 2,columnspan = 2, sticky =Tk.W)
-        ttk.Label(self.frm, text ='sign(data)*|data|**gamma').grid(row = 9, column = 2,columnspan = 2, sticky =Tk.E)
-
-        self.GammaEnter = ttk.Entry(self.frm, textvariable=self.powGamma, width=7)
-        self.GammaEnter.grid(row = 7, column = 3)
-
-
+        ####
+        # Color and limits
+        ####
+        box = layout.group(self, 'Color & limits')
         # Now the field lim
         self.setZminVar = Tk.IntVar()
         self.setZminVar.set(self.parent.GetPlotParam('set_v_min'))
@@ -692,32 +607,68 @@ class DensSettings(Tk.Toplevel):
         self.setZmaxVar.set(self.parent.GetPlotParam('set_v_max'))
         self.setZmaxVar.trace('w', self.setZmaxChanged)
 
-
-
         self.Zmin = Tk.StringVar()
         self.Zmin.set(str(self.parent.GetPlotParam('v_min')))
 
         self.Zmax = Tk.StringVar()
         self.Zmax.set(str(self.parent.GetPlotParam('v_max')))
 
+        self.ZminEnter = layout.limit(box, 0, 0, 'Set min', self.setZminVar, self.Zmin)
+        self.ZmaxEnter = layout.limit(box, 0, 2, 'Set max', self.setZmaxVar, self.Zmax)
 
-        cb = ttk.Checkbutton(self.frm, text ='Set dens min',
-                        variable = self.setZminVar)
-        cb.grid(row = 3, column = 2, sticky = Tk.W)
-        self.ZminEnter = ttk.Entry(self.frm, textvariable=self.Zmin, width=7)
-        self.ZminEnter.grid(row = 3, column = 3)
+        # Create the OptionMenu to chooses the cnorm_type:
+        self.cnormvar = Tk.StringVar(self)
+        self.cnormvar.set(self.parent.chartType) # default value
+        self.cnormvar.trace('w', self.cnormChanged)
+        # Now the gamma of the pow norm
+        self.powGamma = Tk.StringVar()
+        self.powGamma.set(str(self.parent.GetPlotParam('cpow_num')))
+        self.GammaEnter = layout.color_norm(self, box, 1, self.cnormvar,
+                                            self.parent.GetPlotParam('cnorm_type'), self.powGamma)
 
-        cb = ttk.Checkbutton(self.frm, text ='Set dens max',
-                        variable = self.setZmaxVar)
-        cb.grid(row = 4, column = 2, sticky = Tk.W)
+        # Control whether or not Cbar is shown
+        self.CbarVar = Tk.IntVar()
+        self.CbarVar.set(self.parent.GetPlotParam('show_cbar'))
+        # Control whether or not diverging cmap is used
+        self.DivVar = Tk.IntVar()
+        self.DivVar.set(self.parent.GetPlotParam('UseDivCmap'))
+        # Use full div cmap
+        self.StretchVar = Tk.IntVar()
+        self.StretchVar.set(self.parent.GetPlotParam('stretch_colors'))
+        line = layout.row(box, 2)
+        layout.check(line, "Color bar", self.CbarVar, self.CbarHandler).pack(side=Tk.LEFT)
+        layout.check(line, "Diverging cmap", self.DivVar, self.DivHandler).pack(side=Tk.LEFT)
+        layout.check(line, "Symmetric about zero", self.StretchVar, self.StretchHandler).pack(side=Tk.LEFT)
 
-        self.ZmaxEnter = ttk.Entry(self.frm, textvariable=self.Zmax, width=7)
-        self.ZmaxEnter.grid(row = 4, column = 3)
+        self.InterpolVar = Tk.StringVar(self)
+        self.InterpolVar.set(self.parent.GetPlotParam('interpolation')) # default value
+        self.InterpolVar.trace('w', self.InterpolChanged)
+        layout.choice(box, 3, 0, "Interpolation:", self.InterpolVar,
+                      self.parent.GetPlotParam('interpolation'), self.parent.InterpolationMethods)
 
-        plot_axes.add_axis_buttons(self.frm, self, self.parent, row=12, column=0, columnspan=4)
+        ####
+        # Axes and markers
+        ####
+        box = layout.group(self, 'Axes & markers')
+        plot_axes.add_axis_buttons(box, self, self.parent, row=0, column=0, columnspan=3)
 
-        streamlines.add_streamline_buttons(self, self.parent, starting_row=13)
-        vector_arrows.add_vector_buttons(self, self.parent, starting_row=13)
+        self.ShockVar = Tk.IntVar()
+        self.ShockVar.set(self.parent.GetPlotParam('show_shock'))
+        self.CPUVar = Tk.IntVar()
+        self.CPUVar.set(self.parent.GetPlotParam('show_cpu_domains'))
+        self.ShowLabels = Tk.IntVar()
+        self.ShowLabels.set(self.parent.GetPlotParam('show_labels'))
+        line = layout.row(box, 1)
+        layout.check(line, "Show shock", self.ShockVar, self.ShockVarHandler).pack(side=Tk.LEFT)
+        layout.check(line, "Show CPU domains", self.CPUVar, self.CPUVarHandler).pack(side=Tk.LEFT)
+        layout.check(line, "Label in 2D", self.ShowLabels, self.LabelHandler).pack(side=Tk.LEFT)
+
+        ####
+        # Overlays
+        ####
+        box = layout.group(self, 'Overlays (2D only)')
+        vector_arrows.add_vector_buttons(self, self.parent, starting_row=0, frm=box)
+        streamlines.add_streamline_buttons(self, self.parent, starting_row=1, frm=box)
 
     def ShockVarHandler(self, *args):
         if self.parent.GetPlotParam('show_shock')== self.ShockVar.get():

@@ -10,6 +10,7 @@ import matplotlib.colors as mcolors
 import matplotlib.gridspec as gridspec
 import matplotlib.patheffects as PathEffects
 import plot_axes
+import settings_layout as layout
 
 class EnergyPanel:
     # A dictionary of all of the parameters for this plot with the default parameters
@@ -500,92 +501,41 @@ class EnergySettings(Tk.Toplevel):
         self.parent = parent
         Tk.Toplevel.__init__(self)
 
-        self.wm_title('Phase Plot (%d,%d) Settings' % self.parent.FigWrap.pos)
+        self.wm_title('Energy Plot (%d,%d) Settings' % self.parent.FigWrap.pos)
         self.parent = parent
-        frm = ttk.Frame(self)
-        frm.pack(fill=Tk.BOTH, expand=True)
+        layout.body(self)
         self.protocol('WM_DELETE_WINDOW', self.OnClosing)
         self.bind('<Return>', self.TxtEnter)
+        layout.header(self)
 
-        # Create the OptionMenu to chooses the Chart Type:
-        self.InterpolVar = Tk.StringVar(self)
-        self.InterpolVar.set(self.parent.GetPlotParam('interpolation')) # default value
-        self.InterpolVar.trace('w', self.InterpolChanged)
-
-        ttk.Label(frm, text="Interpolation Method:").grid(row=0, column = 2)
-        InterplChooser = ttk.OptionMenu(frm, self.InterpolVar, self.parent.GetPlotParam('interpolation'), *tuple(self.parent.InterpolationMethods))
-        InterplChooser.grid(row =0, column = 3, sticky = Tk.W + Tk.E)
-
-        # Create the OptionMenu to chooses the Chart Type:
-        self.ctypevar = Tk.StringVar(self)
-        self.ctypevar.set(self.parent.chartType) # default value
-        self.ctypevar.trace('w', self.ctypeChanged)
-
-        ttk.Label(frm, text="Choose Chart Type:").grid(row=0, column = 0)
-        cmapChooser = ttk.OptionMenu(frm, self.ctypevar, self.parent.chartType, *tuple(self.parent.ChartTypes))
-        cmapChooser.grid(row =0, column = 1, sticky = Tk.W + Tk.E)
-
-
+        ####
+        # Which particles
+        ####
+        box = layout.group(self, 'Particles')
         # the Radiobox Control to choose the particle
         self.prtlList = ['ion', 'electron']
         self.pvar = Tk.IntVar()
         self.pvar.set(self.parent.GetPlotParam('prtl_type'))
-
-        ttk.Label(frm, text='Particle:').grid(row = 1, sticky = Tk.W)
-
+        line = layout.row(box, 0)
+        ttk.Label(line, text='Species:').pack(side=Tk.LEFT)
         for i in range(len(self.prtlList)):
-            ttk.Radiobutton(frm,
+            ttk.Radiobutton(line,
                 text=self.prtlList[i],
                 variable=self.pvar,
                 command = self.RadioPrtl,
-                value=i).grid(row = 2+i, sticky =Tk.W)
-
-
-        # Control whether or not Cbar is shown
-        self.CbarVar = Tk.IntVar()
-        self.CbarVar.set(self.parent.GetPlotParam('show_cbar'))
-        cb = ttk.Checkbutton(frm, text = "Show Color bar",
-                        variable = self.CbarVar,
-                        command = self.CbarHandler)
-        cb.grid(row = 6, sticky = Tk.W)
-
-        # show shock
-        self.ShockVar = Tk.IntVar()
-        self.ShockVar.set(self.parent.GetPlotParam('show_shock'))
-        cb = ttk.Checkbutton(frm, text = "Show Shock",
-                        variable = self.ShockVar,
-                        command = self.ShockVarHandler)
-        cb.grid(row = 6, column = 1, sticky = Tk.W)
-
+                value=i).pack(side=Tk.LEFT)
 
         # Control if the plot is weighted
         self.WeightVar = Tk.IntVar()
         self.WeightVar.set(self.parent.GetPlotParam('weighted'))
-        cb = ttk.Checkbutton(frm, text = "Weight by charge",
-                        variable = self.WeightVar,
-                        command = lambda:
-                        self.parent.SetPlotParam('weighted', self.WeightVar.get()))
-        cb.grid(row = 7, sticky = Tk.W)
+        layout.check(box, "Weight by charge", self.WeightVar,
+                     lambda: self.parent.SetPlotParam('weighted', self.WeightVar.get())).grid(
+            row=1, column=0, sticky=Tk.W, **layout.PAD)
 
-        # Show energy integration region
-        cb = ttk.Checkbutton(frm, text = "Show Energy Region",
-                        variable = self.parent.IntRegVar)
-        cb.grid(row = 7, column = 1, sticky = Tk.W)
-
-        # control mask
-        self.MaskVar = Tk.IntVar()
-        self.MaskVar.set(self.parent.GetPlotParam('masked'))
-        cb = ttk.Checkbutton(frm, text = "Mask Zeros",
-                        variable = self.MaskVar,
-                        command = lambda:
-                        self.parent.SetPlotParam('masked', self.MaskVar.get()))
-        cb.grid(row = 8, sticky = Tk.W)
-
-        plot_axes.add_axis_buttons(frm, self, self.parent, row=9, column=0, columnspan=2, two_d=False)
-
-
-#        ttk.Label(frm, text = 'If the zero values are not masked they are set to z_min/2').grid(row =9, columnspan =2)
-    # Define functions for the events
+        ####
+        # Color and limits
+        ####
+        box = layout.group(self, 'Color & limits')
         # Now the field lim
         self.setVminVar = Tk.IntVar()
         self.setVminVar.set(self.parent.GetPlotParam('set_v_min'))
@@ -595,27 +545,11 @@ class EnergySettings(Tk.Toplevel):
         self.setVmaxVar.set(self.parent.GetPlotParam('set_v_max'))
         self.setVmaxVar.trace('w', self.setVmaxChanged)
 
-
-
         self.Vmin = Tk.StringVar()
         self.Vmin.set(str(self.parent.GetPlotParam('v_min')))
 
         self.Vmax = Tk.StringVar()
         self.Vmax.set(str(self.parent.GetPlotParam('v_max')))
-
-
-        cb = ttk.Checkbutton(frm, text ='Set log(f) min',
-                        variable = self.setVminVar)
-        cb.grid(row = 3, column = 2, sticky = Tk.W)
-        self.VminEnter = ttk.Entry(frm, textvariable=self.Vmin, width=7)
-        self.VminEnter.grid(row = 3, column = 3)
-
-        cb = ttk.Checkbutton(frm, text ='Set log(f) max',
-                        variable = self.setVmaxVar)
-        cb.grid(row = 4, column = 2, sticky = Tk.W)
-
-        self.VmaxEnter = ttk.Entry(frm, textvariable=self.Vmax, width=7)
-        self.VmaxEnter.grid(row = 4, column = 3)
 
         # Now the y lim
         self.setYminVar = Tk.IntVar()
@@ -626,28 +560,46 @@ class EnergySettings(Tk.Toplevel):
         self.setYmaxVar.set(self.parent.GetPlotParam('set_y_max'))
         self.setYmaxVar.trace('w', self.setYmaxChanged)
 
-
-
         self.Ymin = Tk.StringVar()
         self.Ymin.set(str(self.parent.GetPlotParam('y_min')))
 
         self.Ymax = Tk.StringVar()
         self.Ymax.set(str(self.parent.GetPlotParam('y_max')))
 
+        self.VminEnter = layout.limit(box, 0, 0, 'log(f) min', self.setVminVar, self.Vmin)
+        self.VmaxEnter = layout.limit(box, 0, 2, 'log(f) max', self.setVmaxVar, self.Vmax)
+        self.YminEnter = layout.limit(box, 1, 0, 'y-axis min', self.setYminVar, self.Ymin)
+        self.YmaxEnter = layout.limit(box, 1, 2, 'y-axis max', self.setYmaxVar, self.Ymax)
 
-        cb = ttk.Checkbutton(frm, text ='Set y_axis min',
-                        variable = self.setYminVar)
-        cb.grid(row = 5, column = 2, sticky = Tk.W)
-        self.YminEnter = ttk.Entry(frm, textvariable=self.Ymin, width=7)
-        self.YminEnter.grid(row = 5, column = 3)
+        # Control whether or not Cbar is shown
+        self.CbarVar = Tk.IntVar()
+        self.CbarVar.set(self.parent.GetPlotParam('show_cbar'))
+        # control mask
+        self.MaskVar = Tk.IntVar()
+        self.MaskVar.set(self.parent.GetPlotParam('masked'))
+        line = layout.row(box, 2)
+        layout.check(line, "Color bar", self.CbarVar, self.CbarHandler).pack(side=Tk.LEFT)
+        layout.check(line, "Mask zeros", self.MaskVar,
+                     lambda: self.parent.SetPlotParam('masked', self.MaskVar.get())).pack(side=Tk.LEFT)
 
-        cb = ttk.Checkbutton(frm, text ='Set y_axis max',
-                        variable = self.setYmaxVar)
-        cb.grid(row = 6, column = 2, sticky = Tk.W)
+        self.InterpolVar = Tk.StringVar(self)
+        self.InterpolVar.set(self.parent.GetPlotParam('interpolation')) # default value
+        self.InterpolVar.trace('w', self.InterpolChanged)
+        layout.choice(box, 3, 0, "Interpolation:", self.InterpolVar,
+                      self.parent.GetPlotParam('interpolation'), self.parent.InterpolationMethods)
 
-        self.YmaxEnter = ttk.Entry(frm, textvariable=self.Ymax, width=7)
-        self.YmaxEnter.grid(row = 6, column = 3)
-
+        ####
+        # Axes and markers
+        ####
+        box = layout.group(self, 'Axes & markers')
+        plot_axes.add_axis_buttons(box, self, self.parent, row=0, column=0, columnspan=3, two_d=False)
+        # show shock
+        self.ShockVar = Tk.IntVar()
+        self.ShockVar.set(self.parent.GetPlotParam('show_shock'))
+        line = layout.row(box, 1)
+        layout.check(line, "Show shock", self.ShockVar, self.ShockVarHandler).pack(side=Tk.LEFT)
+        # Show energy integration region
+        layout.check(line, "Show energy region", self.parent.IntRegVar).pack(side=Tk.LEFT)
 
     def ShockVarHandler(self, *args):
         if self.parent.GetPlotParam('show_shock')== self.ShockVar.get():

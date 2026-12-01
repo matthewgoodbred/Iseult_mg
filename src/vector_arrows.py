@@ -78,20 +78,15 @@ def add_vector_plot_keys(panel):
     panel.arrs_needed.extend(field_keys(panel.GetPlotParam('vector_type')))
 
 
-def add_vector_buttons(settings, panel, starting_row):
-    """Add the vectors checkbox and dropdown selection to the settings window next to streamlines.
+def add_vector_buttons(settings, panel, starting_row=0, frm=None):
+    """Add the vectors checkbox and dropdown selection to the settings window,
+    in row `starting_row` of `frm` (the settings pane's own frame by default).
     """
+    frm = settings.frm if frm is None else frm
     settings.VectorList = list(VECTOR_FIELDS)
 
     settings.show_vectors = Tk.BooleanVar()
     settings.show_vectors.set(settings.parent.GetPlotParam("show_vectors"))
-    Tk.ttk.Checkbutton(
-        settings.frm,
-        text="Display Vectors",
-        variable=settings.show_vectors,
-        command=lambda: __show_vector_handler(settings, panel),
-    ).grid(row=starting_row + 1, column=1, sticky=Tk.W)
-
     settings.vector_type = Tk.StringVar()
     vtype_val = settings.parent.GetPlotParam("vector_type")
     # Clamp in case it's out of range of the list
@@ -99,14 +94,22 @@ def add_vector_buttons(settings, panel, starting_row):
         vtype_val = 0
     settings.vector_type.set(settings.VectorList[vtype_val])
 
-    vector_chooser = Tk.ttk.OptionMenu(
-        settings.frm,
+    row = Tk.ttk.Frame(frm)
+    row.grid(row=starting_row, column=0, columnspan=6, sticky=Tk.W)
+    Tk.ttk.Checkbutton(
+        row,
+        text="Vector arrows of",
+        variable=settings.show_vectors,
+        command=lambda: __show_vector_handler(settings, panel),
+    ).pack(side=Tk.LEFT)
+    Tk.ttk.OptionMenu(
+        row,
         settings.vector_type,
         settings.VectorList[vtype_val],
         *tuple(settings.VectorList),
         command=lambda val: __change_vector_type(settings, panel)
-    )
-    vector_chooser.grid(row=starting_row + 1, column=2, sticky=Tk.W + Tk.E)
+    ).pack(side=Tk.LEFT, padx=4)
+    return row
 
 
 def __show_vector_handler(settings, panel):

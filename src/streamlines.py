@@ -49,7 +49,18 @@ def add_streamline_params(param_dictionary):
     param_dictionary["az_contours_lagrangian"] = False
 
 
-def add_streamline_buttons(settings, panel, starting_row):
+def _settings_row(box):
+    row = Tk.ttk.Frame(box)
+    row.pack(side=Tk.TOP, fill=Tk.X, pady=1)
+    return row
+
+
+def _labelled_entry(row, text, var, width=7):
+    Tk.ttk.Label(row, text=text).pack(side=Tk.LEFT, padx=(12, 2))
+    Tk.ttk.Entry(row, textvariable=var, width=width).pack(side=Tk.LEFT)
+
+
+def add_streamline_buttons(settings, panel, starting_row=0, frm=None):
     """Add buttons and fields for streamlines and Az contours to the settings pane.
 
     Parameters
@@ -59,120 +70,88 @@ def add_streamline_buttons(settings, panel, starting_row):
     panel :
         The Panel object the streamlines/contours are being drawn in
     starting_row :
-        The row to start adding settings at
+        The row of `frm` to put the controls in
+    frm :
+        The frame to put them in; the settings pane's own frame by default
     """
+    frm = settings.frm if frm is None else frm
+    box = Tk.ttk.Frame(frm)
+    box.grid(row=starting_row, column=0, columnspan=6, sticky=Tk.W + Tk.E)
 
-    # --- 1. Streamlines Section ---
-    Tk.ttk.Label(settings.frm, text="Streamline Settings: (2D only)").grid(
-        row=starting_row, columnspan=2, sticky=Tk.W
-    )
-
+    # --- 1. Streamlines ---
     settings.show_streamlines = Tk.BooleanVar()
     settings.show_streamlines.set(settings.parent.GetPlotParam("show_streamlines"))
-    Tk.ttk.Checkbutton(
-        settings.frm,
-        text="Display Streamlines",
-        variable=settings.show_streamlines,
-        command=lambda: __show_streamline_handler(settings, panel),
-    ).grid(row=starting_row + 1, column=0, sticky=Tk.W)
-
     settings.streamlines_field = Tk.StringVar()
     field_val = settings.parent.GetPlotParam("streamlines_field")
     if field_val >= len(vector_arrows.VECTOR_FIELDS):
         field_val = vector_arrows.B_FIELD
     settings.streamlines_field.set(vector_arrows.VECTOR_FIELDS[field_val])
-    Tk.ttk.Label(settings.frm, text="Field:").grid(row=starting_row + 2, column=1, sticky=Tk.W)
+    settings.streamlines_stride = Tk.IntVar(
+        value=settings.parent.GetPlotParam("streamlines_stride")
+    )
+    settings.streamlines_density = Tk.DoubleVar(
+        value=settings.parent.GetPlotParam("streamlines_density")
+    )
+    settings.streamlines_color = Tk.StringVar(
+        value=settings.parent.GetPlotParam("streamlines_color")
+    )
+
+    row = _settings_row(box)
+    Tk.ttk.Checkbutton(
+        row,
+        text="Streamlines of",
+        variable=settings.show_streamlines,
+        command=lambda: __show_streamline_handler(settings, panel),
+    ).pack(side=Tk.LEFT)
     Tk.ttk.OptionMenu(
-        settings.frm,
+        row,
         settings.streamlines_field,
         vector_arrows.VECTOR_FIELDS[field_val],
         *tuple(vector_arrows.VECTOR_FIELDS),
         command=lambda val: __change_streamline_field(settings, panel),
-    ).grid(row=starting_row + 2, column=2, sticky=Tk.W + Tk.E)
+    ).pack(side=Tk.LEFT, padx=4)
+    row = _settings_row(box)
+    _labelled_entry(row, "Stride", settings.streamlines_stride, width=5)
+    _labelled_entry(row, "Density", settings.streamlines_density, width=5)
+    _labelled_entry(row, "Color", settings.streamlines_color)
 
-    settings.streamlines_stride = Tk.IntVar(
-        value=settings.parent.GetPlotParam("streamlines_stride")
-    )
-    Tk.ttk.Label(settings.frm, text="Stride:").grid(row=starting_row + 2, column=0, sticky=Tk.W)
-    Tk.ttk.Entry(settings.frm, textvariable=settings.streamlines_stride, width=7).grid(
-        row=starting_row + 2, column=0, sticky=Tk.E
-    )
-
-    settings.streamlines_density = Tk.DoubleVar(
-        value=settings.parent.GetPlotParam("streamlines_density")
-    )
-    Tk.ttk.Label(settings.frm, text="Line Density:").grid(
-        row=starting_row + 3, column=0, sticky=Tk.W
-    )
-    Tk.ttk.Entry(settings.frm, textvariable=settings.streamlines_density, width=7).grid(
-        row=starting_row + 3, column=0, sticky=Tk.E
-    )
-
-    settings.streamlines_color = Tk.StringVar(
-        value=settings.parent.GetPlotParam("streamlines_color")
-    )
-    Tk.ttk.Label(settings.frm, text="Line Color:").grid(
-        row=starting_row + 4, column=0, sticky=Tk.W
-    )
-    Tk.ttk.Entry(settings.frm, textvariable=settings.streamlines_color, width=7).grid(
-        row=starting_row + 4, column=0, sticky=Tk.E
-    )
-
-    # --- 2. Az Contours Section ---
-    az_row = starting_row + 5
-    Tk.ttk.Label(settings.frm, text="Az Contour Settings: (2D only)").grid(
-        row=az_row, columnspan=2, sticky=Tk.W
-    )
-
+    # --- 2. Az contours ---
     settings.show_az_contours = Tk.BooleanVar()
     settings.show_az_contours.set(settings.parent.GetPlotParam("show_az_contours"))
-    Tk.ttk.Checkbutton(
-        settings.frm,
-        text="Display Az Contours",
-        variable=settings.show_az_contours,
-        command=lambda: __show_az_contours_handler(settings, panel),
-    ).grid(row=az_row + 1, column=0, sticky=Tk.W)
-
     settings.az_contours_lagrangian = Tk.BooleanVar()
     settings.az_contours_lagrangian.set(settings.parent.GetPlotParam("az_contours_lagrangian"))
-    Tk.ttk.Checkbutton(
-        settings.frm,
-        text="Lagrangian Tracking",
-        variable=settings.az_contours_lagrangian,
-        command=lambda: __show_az_contours_handler(settings, panel),
-    ).grid(row=az_row + 1, column=1, sticky=Tk.W)
-
     settings.az_contours_count = Tk.IntVar(
         value=settings.parent.GetPlotParam("az_contours_count")
     )
-    Tk.ttk.Label(settings.frm, text="Count:").grid(row=az_row + 2, column=0, sticky=Tk.W)
-    Tk.ttk.Entry(settings.frm, textvariable=settings.az_contours_count, width=7).grid(
-        row=az_row + 2, column=0, sticky=Tk.E
-    )
-
     settings.az_contours_width = Tk.DoubleVar(
         value=settings.parent.GetPlotParam("az_contours_width")
     )
-    Tk.ttk.Label(settings.frm, text="Line Width:").grid(row=az_row + 2, column=1, sticky=Tk.W)
-    Tk.ttk.Entry(settings.frm, textvariable=settings.az_contours_width, width=7).grid(
-        row=az_row + 2, column=1, sticky=Tk.E
-    )
-
     settings.az_contours_color = Tk.StringVar(
         value=settings.parent.GetPlotParam("az_contours_color")
     )
-    Tk.ttk.Label(settings.frm, text="Line Color:").grid(row=az_row + 3, column=0, sticky=Tk.W)
-    Tk.ttk.Entry(settings.frm, textvariable=settings.az_contours_color, width=7).grid(
-        row=az_row + 3, column=0, sticky=Tk.E
-    )
-
     settings.az_contours_stride = Tk.IntVar(
         value=settings.parent.GetPlotParam("az_contours_stride")
     )
-    Tk.ttk.Label(settings.frm, text="Stride:").grid(row=az_row + 3, column=1, sticky=Tk.W)
-    Tk.ttk.Entry(settings.frm, textvariable=settings.az_contours_stride, width=7).grid(
-        row=az_row + 3, column=1, sticky=Tk.E
-    )
+
+    row = _settings_row(box)
+    Tk.ttk.Checkbutton(
+        row,
+        text="Az contours",
+        variable=settings.show_az_contours,
+        command=lambda: __show_az_contours_handler(settings, panel),
+    ).pack(side=Tk.LEFT)
+    Tk.ttk.Checkbutton(
+        row,
+        text="Lagrangian tracking",
+        variable=settings.az_contours_lagrangian,
+        command=lambda: __show_az_contours_handler(settings, panel),
+    ).pack(side=Tk.LEFT, padx=(12, 0))
+    row = _settings_row(box)
+    _labelled_entry(row, "Count", settings.az_contours_count, width=5)
+    _labelled_entry(row, "Stride", settings.az_contours_stride, width=5)
+    _labelled_entry(row, "Width", settings.az_contours_width, width=5)
+    _labelled_entry(row, "Color", settings.az_contours_color)
+    return box
 
 
 def __show_streamline_handler(settings, panel):

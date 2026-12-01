@@ -1,5 +1,6 @@
 #!/usr/bin/env pythonw
 import qt_compat as Tk
+import settings_layout as layout
 from qt_compat import ttk
 import matplotlib
 import theme
@@ -989,16 +990,17 @@ class SpectraSettings(Tk.Toplevel):
         self.wm_title('Spectrum (%d,%d) Settings' % self.parent.FigWrap.pos)
         nb = ttk.Notebook(self) # This allows to make our subplot settings tabbed.
 
-        frm = ttk.Frame(nb) # frm is the Spectral Chart settings
-        frm2 = ttk.Frame(nb) # frm2 holds the measurement info
+        frm = ttk.Frame(nb, padding = 6) # frm is the Spectral Chart settings
+        frm2 = ttk.Frame(nb, padding = 6) # frm2 holds the measurement info
+        frm.columnconfigure(0, weight = 1)
+        frm2.columnconfigure(0, weight = 1)
         nb.add(frm, text = 'Settings')
         nb.add(frm2, text = 'Measurements')
         nb.pack(fill=Tk.BOTH, expand = True)
 
         self.protocol('WM_DELETE_WINDOW', self.OnClosing)
-        #Create some sizers
-
         self.bind('<Return>', self.TxtEnter)
+        PAD = layout.PAD
 
         #####
         #
@@ -1010,16 +1012,18 @@ class SpectraSettings(Tk.Toplevel):
         self.ctypevar = Tk.StringVar(self)
         self.ctypevar.set(self.parent.chartType) # default value
         self.ctypevar.trace('w', self.ctypeChanged)
+        top = layout.row(frm, 0)
+        ttk.Label(top, text="Chart type:").pack(side = Tk.LEFT)
+        ttk.OptionMenu(top, self.ctypevar, self.parent.chartType, *tuple(self.parent.ChartTypes)).pack(side = Tk.LEFT, padx = 4)
 
-        ttk.Label(frm, text="Choose Chart Type:").grid(row=0, column = 0)
-        cmapChooser = ttk.OptionMenu(frm, self.ctypevar, self.parent.chartType, *tuple(self.parent.ChartTypes))
-        cmapChooser.grid(row =0, column = 1, sticky = Tk.W + Tk.E)
-
-
+        ####
+        # What the spectrum is of
+        ####
+        box = layout.group_in(frm, 'Spectrum', 1)
         # Where the spectra come from: the saved spectra or the particles
-        ttk.Label(frm, text='Spectra from:').grid(row = 1, column = 0, sticky = Tk.W)
-        source = ttk.Frame(frm)
-        source.grid(row = 1, column = 1, columnspan = 2, sticky = Tk.W)
+        ttk.Label(box, text='From:').grid(row = 0, column = 0, sticky = Tk.W, **PAD)
+        source = ttk.Frame(box)
+        source.grid(row = 0, column = 1, columnspan = 3, sticky = Tk.W, **PAD)
         self.SourceVar = Tk.IntVar()
         self.SourceVar.set(int(self.parent.from_particles()))
         self.FileSourceButton = ttk.Radiobutton(source, text = 'saved spectra', variable = self.SourceVar,
@@ -1029,112 +1033,90 @@ class SpectraSettings(Tk.Toplevel):
                         value = 1, command = self.SourceChanged).pack(side = Tk.LEFT)
 
         # The quantity the spectrum is taken of
-        ttk.Label(frm, text='Spectrum of:').grid(row = 2, column = 0, sticky = Tk.W)
+        ttk.Label(box, text='Of:').grid(row = 1, column = 0, sticky = Tk.W, **PAD)
         self.QuantityVar = Tk.StringVar(self, prtl_spectra.DISPLAY_NAMES[self.parent.quantity()])
-        self.QuantityChooser = ttk.Combobox(frm, textvariable = self.QuantityVar,
+        self.QuantityChooser = ttk.Combobox(box, textvariable = self.QuantityVar,
                                             values = self.QuantityChoices(), state = 'readonly', width = 14)
-        self.QuantityChooser.grid(row = 2, column = 1, sticky = Tk.W)
+        self.QuantityChooser.grid(row = 1, column = 1, sticky = Tk.W, **PAD)
         self.QuantityChooser.bind('<<ComboboxSelected>>', self.QuantityChanged)
 
-        ttk.Label(frm, text='Bins:').grid(row = 3, column = 0, sticky = Tk.W)
+        ttk.Label(box, text='Bins:').grid(row = 1, column = 2, sticky = Tk.W, **PAD)
         self.BinsVar = Tk.StringVar(self, str(self.parent.GetPlotParam('prtl_bins')))
-        self.BinsEntry = ttk.Entry(frm, textvariable = self.BinsVar, width = 7)
-        self.BinsEntry.grid(row = 3, column = 1, sticky = Tk.W)
+        self.BinsEntry = ttk.Entry(box, textvariable = self.BinsVar, width = 7)
+        self.BinsEntry.grid(row = 1, column = 3, sticky = Tk.W, **PAD)
 
         # Which particles are binned
         self.FilterVPVar = Tk.IntVar()
         self.FilterVPVar.set(self.parent.GetPlotParam('filter_by_viewport'))
-        self.FilterVPButton = ttk.Checkbutton(frm, text = 'Only the particles in the zoomed 2D view',
+        self.FilterVPButton = ttk.Checkbutton(box, text = 'Only the particles in the zoomed 2D view',
                                               variable = self.FilterVPVar,
                                               command = lambda: self.parent.SetPlotParam('filter_by_viewport', self.FilterVPVar.get()))
-        self.FilterVPButton.grid(row = 9, column = 0, columnspan = 6, sticky = Tk.W)
-        self.SamplingLabel = ttk.Label(frm, foreground = 'gray30', wraplength = 420, justify = Tk.LEFT)
-        self.SamplingLabel.grid(row = 10, column = 0, columnspan = 6, sticky = Tk.W)
+        self.FilterVPButton.grid(row = 2, column = 0, columnspan = 4, sticky = Tk.W, **PAD)
+        self.SamplingLabel = ttk.Label(box, foreground = 'gray30', wraplength = 400, justify = Tk.LEFT)
+        self.SamplingLabel.grid(row = 3, column = 0, columnspan = 4, sticky = Tk.W, **PAD)
 
-
+        ####
+        # Which species, and how
+        ####
+        box = layout.group_in(frm, 'Species', 2)
         # show ions
         self.IonVar = Tk.IntVar()
         self.IonVar.set(self.parent.GetPlotParam('show_ions'))
-        cb = ttk.Checkbutton(frm, text = "Show ions",
-                        variable = self.IonVar,
-                        command = self.IonVarHandler)
-        cb.grid(row = 6, column = 0, sticky = Tk.W)
+        layout.check(box, "Ions", self.IonVar, self.IonVarHandler).grid(row = 0, column = 0, sticky = Tk.W, **PAD)
 
         # show electrons
         self.eVar = Tk.IntVar()
         self.eVar.set(self.parent.GetPlotParam('show_electrons'))
-        cb = ttk.Checkbutton(frm, text = "Show electrons",
-                        variable = self.eVar,
-                        command = self.eVarHandler)
-        cb.grid(row = 6, column = 1, sticky = Tk.W)
+        layout.check(box, "Electrons", self.eVar, self.eVarHandler).grid(row = 0, column = 1, sticky = Tk.W, **PAD)
 
-        # Normalize spectra
-        self.NormalizeVar = Tk.IntVar()
-        self.NormalizeVar.set(self.parent.GetPlotParam('normalize_spectra'))
-        cb = ttk.Checkbutton(frm, text = "Normalize Spectra",
-                        variable = self.NormalizeVar,
-                        command = self.NormalizeVarHandler)
-        cb.grid(row = 7, column = 1, sticky = Tk.W)
+        # show boosted ions
+        self.BoostVar = Tk.IntVar()
+        self.BoostVar.set(self.parent.GetPlotParam('BoostedIons'))
+        layout.check(box, "Ion spectrum shifted by mi/me", self.BoostVar, self.BoostHandler).grid(
+            row = 1, column = 0, columnspan = 2, sticky = Tk.W, **PAD)
 
         # show in rest frame
         self.RestVar = Tk.IntVar()
         self.RestVar.set(self.parent.GetPlotParam('rest_frame'))
-        self.RestButton = ttk.Checkbutton(frm, text = "Show in rest frame",
-                        variable = self.RestVar,
-                        command = lambda:
-                        self.parent.SetPlotParam('rest_frame', self.RestVar.get()))
-        self.RestButton.grid(row = 7, column = 0, sticky = Tk.W)
+        self.RestButton = layout.check(box, "In the rest frame", self.RestVar,
+                                       lambda: self.parent.SetPlotParam('rest_frame', self.RestVar.get()))
+        self.RestButton.grid(row = 2, column = 0, sticky = Tk.W, **PAD)
 
-        # show in rest frame
-        self.BoostVar = Tk.IntVar()
-        self.BoostVar.set(self.parent.GetPlotParam('BoostedIons'))
-        cb = ttk.Checkbutton(frm, text = "Show ions spect shifted by mi/me",
-                        variable = self.BoostVar,
-                        command =self.BoostHandler)
-        cb.grid(row = 8, column = 0, sticky = Tk.W)
+        # Normalize spectra
+        self.NormalizeVar = Tk.IntVar()
+        self.NormalizeVar.set(self.parent.GetPlotParam('normalize_spectra'))
+        layout.check(box, "Normalize", self.NormalizeVar, self.NormalizeVarHandler).grid(
+            row = 2, column = 1, sticky = Tk.W, **PAD)
 
+        ####
+        # Axis limits
+        ####
+        box = layout.group_in(frm, 'Axes', 3)
         self.xLimVar = Tk.IntVar()
         self.xLimVar.set(self.parent.GetPlotParam('set_xlim'))
         self.xLimVar.trace('w', self.xLimChanged)
-
-
 
         self.xmin = Tk.StringVar()
         self.xmin.set(str(self.parent.GetPlotParam('x_min')))
         self.xmax = Tk.StringVar()
         self.xmax.set(str(self.parent.GetPlotParam('x_max')))
 
-
-        cb = ttk.Checkbutton(frm, text ='Set xlim',
-                        variable = self.xLimVar)
-        cb.grid(row = 4, column =3,sticky = Tk.W)
-#        ttk.Label(frm, text = 'Set xlim').grid(row = 4, column = 3, sticky = Tk.W)
-        self.eLEnter = ttk.Entry(frm, textvariable=self.xmin, width=7)
-        self.eLEnter.grid(row = 4, column =4)
-        self.eREnter = ttk.Entry(frm, textvariable=self.xmax, width=7)
-        self.eREnter.grid(row = 4, column =5)
-
-
         self.yLimVar = Tk.IntVar()
         self.yLimVar.set(self.parent.GetPlotParam('set_ylim'))
         self.yLimVar.trace('w', self.yLimChanged)
-
-
 
         self.ymin = Tk.StringVar()
         self.ymin.set(str(self.parent.GetPlotParam('y_min')))
         self.ymax = Tk.StringVar()
         self.ymax.set(str(self.parent.GetPlotParam('y_max')))
 
-
-        cb = ttk.Checkbutton(frm, text ='Set log(y) lim',
-                        variable = self.yLimVar)
-        cb.grid(row = 5,  column =3, sticky = Tk.W)
-#        ttk.Label(frm, text = 'Set log(y) lim').grid(row = 5, column =3, sticky = Tk.W)
-        self.eLEnter = ttk.Entry(frm, textvariable=self.ymin, width=7)
-        self.eLEnter.grid(row = 5, column =4)
-        self.eREnter = ttk.Entry(frm, textvariable=self.ymax, width=7)
-        self.eREnter.grid(row = 5, column =5)
+        ttk.Label(box, text='min').grid(row = 0, column = 1, sticky = Tk.W, **PAD)
+        ttk.Label(box, text='max').grid(row = 0, column = 2, sticky = Tk.W, **PAD)
+        for r, (text, var, lo, hi) in enumerate([('Set x limits', self.xLimVar, self.xmin, self.xmax),
+                                                 ('Set log(y) limits', self.yLimVar, self.ymin, self.ymax)], start = 1):
+            layout.check(box, text, var).grid(row = r, column = 0, sticky = Tk.W, **PAD)
+            ttk.Entry(box, textvariable = lo, width = 8).grid(row = r, column = 1, sticky = Tk.W, **PAD)
+            ttk.Entry(box, textvariable = hi, width = 8).grid(row = r, column = 2, sticky = Tk.W, **PAD)
 
         #####
         #
@@ -1143,169 +1125,123 @@ class SpectraSettings(Tk.Toplevel):
         #####
 
         # Make an entry to change the integration region
-        # A StringVar for a box to type in a value for the left ion region
         self.ileft = Tk.StringVar()
-        # set it to the left value
         self.ileft.set(str(self.parent.GetPlotParam('IonLeft')))
-
-        # A StringVar for a box to type in a value for the right ion region
         self.iright = Tk.StringVar()
-        # set it to the right value
         self.iright.set(str(self.parent.GetPlotParam('IonRight')))
-
-        # Now the electrons
         self.eleft = Tk.StringVar()
         self.eleft.set(str(self.parent.GetPlotParam('ElectronLeft')))
         self.eright = Tk.StringVar()
         self.eright.set(str(self.parent.GetPlotParam('ElectronRight')))
 
-        ttk.Label(frm2, text='Energy Int region:').grid(row = 0, sticky = Tk.W)
-        ttk.Label(frm2, text='left').grid(row = 0, column = 1, sticky = Tk.N)
-        ttk.Label(frm2, text='right').grid(row = 0, column = 2, sticky = Tk.N)
-
-        # the ion row
-        ttk.Label(frm2, text='ions').grid(row= 1, sticky = Tk.N)
-        # Make an button to change the wait time
-
-        self.iLEnter = ttk.Entry(frm2, textvariable=self.ileft, width=7)
-        self.iLEnter.grid(row =1, column = 1, sticky = Tk.W + Tk.E)
-
-        self.iREnter = ttk.Entry(frm2, textvariable=self.iright, width=7)
-        self.iREnter.grid(row = 1, column =2, sticky = Tk.W + Tk.E)
-
-        ttk.Label(frm2, text='electrons').grid(row= 2, sticky = Tk.N)
-        self.eLEnter = ttk.Entry(frm2, textvariable=self.eleft, width=7)
-        self.eLEnter.grid(row = 2, column =1, sticky = Tk.W + Tk.E)
-        self.eREnter = ttk.Entry(frm2, textvariable=self.eright, width=7)
-        self.eREnter.grid(row = 2, column =2, sticky = Tk.W + Tk.E)
+        box = layout.group_in(frm2, 'Energy integration region', 0)
+        ttk.Label(box, text='left').grid(row = 0, column = 1, sticky = Tk.W, **PAD)
+        ttk.Label(box, text='right').grid(row = 0, column = 2, sticky = Tk.W, **PAD)
+        ttk.Label(box, text='Ions').grid(row= 1, column = 0, sticky = Tk.W, **PAD)
+        self.iLEnter = ttk.Entry(box, textvariable=self.ileft, width=8)
+        self.iLEnter.grid(row =1, column = 1, sticky = Tk.W, **PAD)
+        self.iREnter = ttk.Entry(box, textvariable=self.iright, width=8)
+        self.iREnter.grid(row = 1, column =2, sticky = Tk.W, **PAD)
+        ttk.Label(box, text='Electrons').grid(row= 2, column = 0, sticky = Tk.W, **PAD)
+        self.eLEnter = ttk.Entry(box, textvariable=self.eleft, width=8)
+        self.eLEnter.grid(row = 2, column =1, sticky = Tk.W, **PAD)
+        self.eREnter = ttk.Entry(box, textvariable=self.eright, width=8)
+        self.eREnter.grid(row = 2, column =2, sticky = Tk.W, **PAD)
 
         self.RelVar = Tk.IntVar()
         self.RelVar.set(self.parent.GetPlotParam('PrtlIntegrationRelative'))
         self.RelVar.trace('w', self.RelChanged)
-        cb = ttk.Checkbutton(frm2, text = "Energy Region relative to shock?",
-                        variable = self.RelVar)
-        cb.grid(row = 3, columnspan = 3, sticky = Tk.W)
+        layout.check(box, "Relative to the shock", self.RelVar).grid(
+            row = 3, column = 0, columnspan = 3, sticky = Tk.W, **PAD)
 
+        ####
+        # Maxwellians
+        ####
+        box = layout.group_in(frm2, 'Maxwellian fits', 1)
         self.SetTeVar = Tk.IntVar()
         self.SetTeVar.set(self.parent.GetPlotParam('SetTe'))
         self.SetTeVar.trace('w', self.SetTeChanged)
-        cb = ttk.Checkbutton(frm2, text='Show T_e', variable =  self.SetTeVar)
-        cb.grid(row = 5, sticky = Tk.W)
-
-        ttk.Label(frm2, text=u'\u0394'+u'\u0263' + ' =').grid(row= 5, column =1, sticky = Tk.N)
-
         self.SetTpVar = Tk.IntVar()
         self.SetTpVar.set(self.parent.GetPlotParam('SetTi'))
         self.SetTpVar.trace('w', self.SetTpChanged)
-
-        cb = ttk.Checkbutton(frm2, text='Show T_i', variable =  self.SetTpVar)
-        cb.grid(row = 6, sticky = Tk.W)
-        ttk.Label(frm2, text=u'\u0394'+u'\u0263' + ' =').grid(row= 6, column =1, sticky = Tk.N)
-
         self.delgameVar = Tk.StringVar()
         self.delgameVar.set(str(self.parent.GetPlotParam('DelGame')))
         self.delgampVar = Tk.StringVar()
         self.delgampVar.set(str(self.parent.GetPlotParam('DelGami')))
-
-
-        ttk.Entry(frm2, textvariable=self.delgameVar, width = 7).grid(row = 5, column = 2, sticky = Tk.N)
-        ttk.Entry(frm2, textvariable=self.delgampVar, width = 7).grid(row = 6, column =2, sticky = Tk.N)
-
-        #####
-        #
-        # ADD NORMALIZERS
-        #
-        #####
-
         self.eTempNormVar = Tk.StringVar()
         self.eTempNormVar.set(self.parent.GetPlotParam('eNormalizer'))
-        labele = ttk.Label(frm2, text='log10(Norm)')#
-        labele.grid(row = 5, column = 3)#, expand=0)
-
-
-        # A slider that will select the 2D slice in the simulation
-
-
-        self.txtEnterTe = ttk.Entry(frm2, textvariable=self.eTempNormVar, width=6)
-        self.txtEnterTe.grid(row = 5, column = 4)
-        self.sliderTe = ttk.Scale(frm2, from_=-6, to=6, command = self.TeScaleHandler)
-        self.sliderTe.set(self.eTempNormVar.get())
-        self.sliderTe.grid(row = 5, column = 5)#, expand=1)
-
         self.iTempNormVar = Tk.StringVar()
         self.iTempNormVar.set(self.parent.GetPlotParam('iNormalizer'))
-        labeli = ttk.Label(frm2, text='log10(Norm)')#
-        labeli.grid(row = 6, column = 3)#, expand=0)
 
+        ttk.Label(box, text='\u0394\u0263').grid(row = 0, column = 1, sticky = Tk.W, **PAD)
+        ttk.Label(box, text='log10(Norm)').grid(row = 0, column = 2, columnspan = 2, sticky = Tk.W, **PAD)
 
-        # A slider that will select the 2D slice in the simulation
+        layout.check(box, 'Show T_e', self.SetTeVar).grid(row = 1, column = 0, sticky = Tk.W, **PAD)
+        ttk.Entry(box, textvariable=self.delgameVar, width = 7).grid(row = 1, column = 1, sticky = Tk.W, **PAD)
+        self.txtEnterTe = ttk.Entry(box, textvariable=self.eTempNormVar, width=6)
+        self.txtEnterTe.grid(row = 1, column = 2, sticky = Tk.W, **PAD)
+        self.sliderTe = ttk.Scale(box, from_=-6, to=6, command = self.TeScaleHandler)
+        self.sliderTe.set(self.eTempNormVar.get())
+        self.sliderTe.grid(row = 1, column = 3, sticky = Tk.EW, **PAD)
 
-
-        self.txtEnterTi = ttk.Entry(frm2, textvariable=self.iTempNormVar, width=6)
-        self.txtEnterTi.grid(row = 6, column = 4)
-        self.sliderTi = ttk.Scale(frm2, from_=-6, to=6, command = self.TiScaleHandler)
+        layout.check(box, 'Show T_i', self.SetTpVar).grid(row = 2, column = 0, sticky = Tk.W, **PAD)
+        ttk.Entry(box, textvariable=self.delgampVar, width = 7).grid(row = 2, column = 1, sticky = Tk.W, **PAD)
+        self.txtEnterTi = ttk.Entry(box, textvariable=self.iTempNormVar, width=6)
+        self.txtEnterTi.grid(row = 2, column = 2, sticky = Tk.W, **PAD)
+        self.sliderTi = ttk.Scale(box, from_=-6, to=6, command = self.TiScaleHandler)
         self.sliderTi.set(self.iTempNormVar.get())
-        self.sliderTi.grid(row = 6, column = 5)#, expand=1)
+        self.sliderTi.grid(row = 2, column = 3, sticky = Tk.EW, **PAD)
+        box.columnconfigure(3, weight = 1)
 
-        # bind releasing the moust button to updating the plots.
-        #self.slidery.bind("<ButtonRelease-1>", self.yUpdateValue)
-
-        ttk.Label(frm2, text='Powerlaw fits:').grid(row = 8, sticky = Tk.W)
-        ttk.Label(frm2, text='E_min [mc^2]').grid(row = 8, column = 1, sticky = Tk.N)
-        ttk.Label(frm2, text='E_max [mc^2]').grid(row = 8, column = 2, sticky = Tk.N)
+        ####
+        # Power laws
+        ####
+        box = layout.group_in(frm2, 'Power-law fits', 2)
+        ttk.Label(box, text='E_min [mc^2]').grid(row = 0, column = 1, sticky = Tk.W, **PAD)
+        ttk.Label(box, text='E_max [mc^2]').grid(row = 0, column = 2, sticky = Tk.W, **PAD)
 
         self.PLFitEVar = Tk.IntVar()
         self.PLFitEVar.set(self.parent.GetPlotParam('DoPowerLawFitElectron'))
         self.PLFitEVar.trace('w', self.PLFitEChanged)
-        ttk.Checkbutton(frm2, text='Electrons', variable =  self.PLFitEVar).grid(row = 9, sticky = Tk.W)
-
         self.E1Var = Tk.StringVar()
         self.E1Var.set(str(self.parent.GetPlotParam('PowerLawElectronMin')))
         self.E2Var = Tk.StringVar()
         self.E2Var.set(str(self.parent.GetPlotParam('PowerLawElectronMax')))
-
-
-        ttk.Entry(frm2, textvariable=self.E1Var, width = 7).grid(row = 9, column = 1, sticky = Tk.N)
-        ttk.Entry(frm2, textvariable=self.E2Var, width = 7).grid(row = 9, column =2, sticky = Tk.N)
-
-
         self.PLFitPVar = Tk.IntVar()
         self.PLFitPVar.set(self.parent.GetPlotParam('DoPowerLawFitIon'))
         self.PLFitPVar.trace('w', self.PLFitPChanged)
-        ttk.Checkbutton(frm2, text='Ions', variable =  self.PLFitPVar).grid(row = 10, sticky = Tk.W)
-
         self.P1Var = Tk.StringVar()
         self.P1Var.set(str(self.parent.GetPlotParam('PowerLawIonMin')))
         self.P2Var = Tk.StringVar()
         self.P2Var.set(str(self.parent.GetPlotParam('PowerLawIonMax')))
+        for r, (text, var, lo, hi) in enumerate([('Electrons', self.PLFitEVar, self.E1Var, self.E2Var),
+                                                 ('Ions', self.PLFitPVar, self.P1Var, self.P2Var)], start = 1):
+            layout.check(box, text, var).grid(row = r, column = 0, sticky = Tk.W, **PAD)
+            ttk.Entry(box, textvariable = lo, width = 8).grid(row = r, column = 1, sticky = Tk.W, **PAD)
+            ttk.Entry(box, textvariable = hi, width = 8).grid(row = r, column = 2, sticky = Tk.W, **PAD)
 
-        ttk.Entry(frm2, textvariable=self.P1Var, width = 7).grid(row = 10, column = 1, sticky = Tk.N)
-        ttk.Entry(frm2, textvariable=self.P2Var, width = 7).grid(row = 10, column =2, sticky = Tk.N)
-
-
-        ttk.Label(frm2, text='Measure eps:').grid(row = 11, column = 0, sticky = Tk.W)
-        ttk.Label(frm2, text='E_inj [mc^2]').grid(row = 11, column = 1, sticky = Tk.N)
-        ttk.Label(frm2, text='eps').grid(row = 11, column = 2, sticky = Tk.N)
+        ####
+        # Efficiencies
+        ####
+        box = layout.group_in(frm2, 'Measure eps', 3)
+        ttk.Label(box, text='E_inj [mc^2]').grid(row = 0, column = 1, sticky = Tk.W, **PAD)
+        ttk.Label(box, text='eps').grid(row = 0, column = 2, sticky = Tk.W, **PAD)
 
         self.eps_p_fitVar = Tk.IntVar()
         self.eps_p_fitVar.set(self.parent.GetPlotParam('MeasureEpsP'))
         self.eps_p_fitVar.trace('w', self.eps_pFitChanged)
-        ttk.Checkbutton(frm2, text='protons', variable =  self.eps_p_fitVar).grid(row = 12, sticky = Tk.W)
-
         self.EinjPVar = Tk.StringVar()
         self.EinjPVar.set(str(self.parent.GetPlotParam('GammaIonInjection')))
-        ttk.Entry(frm2, textvariable=self.EinjPVar, width = 7).grid(row = 12, column = 1, sticky = Tk.N)
-        ttk.Entry(frm2, textvariable=self.parent.eps_pVar, width = 7, state = 'readonly').grid(row = 12, column =2, sticky = Tk.N)
-
         self.eps_e_fitVar = Tk.IntVar()
         self.eps_e_fitVar.set(self.parent.GetPlotParam('MeasureEpsE'))
         self.eps_e_fitVar.trace('w', self.eps_eFitChanged)
-        ttk.Checkbutton(frm2, text='electrons', variable =  self.eps_e_fitVar).grid(row = 13, sticky = Tk.W)
-
         self.EinjEVar = Tk.StringVar()
         self.EinjEVar.set(str(self.parent.GetPlotParam('GammaElectronInjection')))
-        ttk.Entry(frm2, textvariable=self.EinjEVar, width = 7).grid(row = 13, column = 1, sticky = Tk.N)
-        ttk.Entry(frm2, textvariable=self.parent.eps_eVar, width = 7, state = 'readonly').grid(row = 13, column =2, sticky = Tk.N)
+        for r, (text, var, inj, eps) in enumerate([('Protons', self.eps_p_fitVar, self.EinjPVar, self.parent.eps_pVar),
+                                                   ('Electrons', self.eps_e_fitVar, self.EinjEVar, self.parent.eps_eVar)], start = 1):
+            layout.check(box, text, var).grid(row = r, column = 0, sticky = Tk.W, **PAD)
+            ttk.Entry(box, textvariable = inj, width = 8).grid(row = r, column = 1, sticky = Tk.W, **PAD)
+            ttk.Entry(box, textvariable = eps, width = 8, state = 'readonly').grid(row = r, column = 2, sticky = Tk.W, **PAD)
 
         self.UpdateSourceControls()
 
